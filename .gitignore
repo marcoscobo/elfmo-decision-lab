@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+.env*
+!.env.example
+*.tsbuildinfo
+.DS_Store
+.vercel/
+coverage/
+__pycache__/
+*.pyc
+*.pdf
+datasets/
+# Private corpus: deploy separately to the protected Vercel project.
+data/*
+!data/README.md
