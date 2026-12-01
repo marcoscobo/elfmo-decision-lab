@@ -4,11 +4,26 @@ Compare **large RAG** with **adaptive RAG controlled by a Jev-style decision mod
 
 The interface is in English. Live calls use **OpenAI Decisions with GPT-6 Luna** for sufficiency checks and **OpenAI Responses** for answers. This implements the Jev pattern; it does not call TypeSafe Jev.
 
+## Links
+
+- **Hosted app:** [elfmo-decision-lab.vercel.app](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required.
+- **Source code:** [marcoscobo/elfmo-decision-lab](https://github.com/marcoscobo/elfmo-decision-lab).
+- **Project hub:** [ELFMoHub](https://github.com/ELFMo/ELFMoHub).
+
+## Try the hosted app
+
+1. Open the hosted app and sign in to Vercel with an account that has access to the project. Having the link alone does not grant access.
+2. Use **Retrieval preview** to inspect the real indexed passages without an OpenAI key or model charges.
+3. For real model measurements, open **OpenAI connection**, enter your API key for this tab, then choose **Live comparison**. Run one question or **Run 9-question suite**.
+4. Review both answers, the expansion steps, context usage and total costs, then export the results as JSON.
+
+The deployed runtime is based on [commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). Documentation-only updates do not redeploy the app.
+
 ## Source and document access
 
-[Public source repository](https://github.com/marcoscobo/elfmo-decision-lab).
+The current deployment receives only an **encrypted document index**. PDFs, plaintext and encrypted index files, the corpus manifest, credentials and build output are excluded from Git. The index is supplied separately to the protected Vercel deployment, and its decryption key is held in a server-only Vercel Secret. Access to the hosted app requires Vercel Authentication. Public code updates do not automatically upload the corpus.
 
-The document index is **private and excluded from Git**, together with PDFs, the corpus manifest, credentials and build output. It is encrypted before upload and included separately in the protected Vercel deployment. Access to that app requires Vercel Authentication. Public code updates do not automatically upload the private corpus.
+Deployment Authentication protects the running app and its routes. Standalone files uploaded to storage or a CDN require their own protection; they must not be assumed protected by the app settings.
 
 A fresh clone contains the application and comparison tests. To query documents, supply an authorised index or build one from your own PDFs. Missing corpus files return a visible unavailable-index message; the app does not fabricate search results.
 
