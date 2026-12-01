@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   output: "standalone",
-  outputFileTracingIncludes: { "/api/compare": ["./data/rag-index.json.gz"], "/api/corpus": ["./data/rag-index.json.gz"] },
+  outputFileTracingIncludes: { "/api/compare": ["./data/rag-index.json.gz", "./data/rag-index.enc"], "/api/corpus": ["./data/rag-index.json.gz", "./data/rag-index.enc"] },
   poweredByHeader: false,
   async headers() {
     return [{ source: "/:path*", headers: [

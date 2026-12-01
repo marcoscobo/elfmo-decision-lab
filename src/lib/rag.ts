@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
+import { openCorpus } from "./corpus";
 import { getEncoding } from "js-tiktoken";
 import type { CorpusManifest, Passage, Retrieval } from "./types";
 
@@ -10,7 +11,10 @@ let encoding: ReturnType<typeof getEncoding> | undefined;
 const tokenCache = new Map<string, number>();
 export function tokens(text: string) { encoding ??= getEncoding("o200k_base"); return encoding.encode(text, [], []).length; }
 export function loadIndex() {
-  loaded ??= readFile(path.join(process.cwd(), "data", "rag-index.json.gz")).then(raw => JSON.parse(gunzipSync(raw).toString("utf8")) as Index).catch(error => { loaded = undefined; throw error; });
+  const key = process.env.RAG_INDEX_KEY;
+  if (process.env.VERCEL && !key) return Promise.reject(Error("CORPUS_KEY_REQUIRED"));
+  const filename = key ? "rag-index.enc" : "rag-index.json.gz";
+  loaded ??= readFile(path.join(process.cwd(), "data", filename)).then(raw => JSON.parse(gunzipSync(openCorpus(raw, key, Boolean(process.env.VERCEL))).toString("utf8")) as Index).catch(error => { loaded = undefined; throw error; });
   return loaded;
 }
 export async function corpusManifest() { return (await loadIndex()).manifest; }

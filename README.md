@@ -8,7 +8,7 @@ The interface is in English. Live calls use **OpenAI Decisions with GPT-6 Luna**
 
 [Public source repository](https://github.com/marcoscobo/elfmo-decision-lab).
 
-The document index is **private and excluded from Git**, together with PDFs, the corpus manifest, credentials and build output. It is included separately in the protected Vercel deployment. Access to that app requires Vercel Authentication. Public code updates do not automatically upload the private corpus.
+The document index is **private and excluded from Git**, together with PDFs, the corpus manifest, credentials and build output. It is encrypted before upload and included separately in the protected Vercel deployment. Access to that app requires Vercel Authentication. Public code updates do not automatically upload the private corpus.
 
 A fresh clone contains the application and comparison tests. To query documents, supply an authorised index or build one from your own PDFs. Missing corpus files return a visible unavailable-index message; the app does not fabricate search results.
 
@@ -93,7 +93,7 @@ Results stay in this tab. JSON exports contain questions, evidence, settings, us
 
 Next.js 16 App Router, Node.js 22 and standalone Docker output. The same source runs natively on Vercel; no container service or vector database is needed. The index is included in file tracing for `/api/compare` and `/api/corpus`.
 
-Deployment requires a Vercel project with **Vercel Authentication enabled before the private index is uploaded**. Only deploy the corpus to that protected project. The index remains outside Git and is supplied as a private deployment file. Source commit and corpus revision are recorded independently in deployment metadata. Automatic Git-only deployment is intentionally not configured: the public repository has no corpus.
+Deployment requires a Vercel project with **Vercel Authentication enabled before the private index is uploaded**. Only deploy the corpus to that protected project. Run `npm run corpus:encrypt -- /secure/path/outside-the-repository/corpus-key` to create `data/rag-index.enc` using AES-256-GCM. Keep the key file outside the repository and deployment. Set its value as the server-only Vercel Secret `RAG_INDEX_KEY`, scoped to the deployment environment. Upload only the encrypted corpus file; do not upload `rag-index.json.gz`. On Vercel the server requires encryption and does not fall back to plaintext. The index remains outside Git. Source commit and corpus revision are recorded independently in deployment metadata. Automatic Git-only deployment is intentionally not configured: the public repository has no corpus.
 
 The Docker container uses a non-root user and a read-only filesystem, with port bound to `127.0.0.1:3000` by Compose. The index is immutable at runtime.
 
@@ -105,7 +105,7 @@ npm run typecheck
 npm run build
 ```
 
-Sixteen comparison/provider tests run without private documents or paid API calls. Two corpus integration tests run when the private index is present; otherwise they are explicitly skipped. All 18 passed against the prepared private corpus.
+Sixteen comparison/provider tests run without private documents or paid API calls. Two corpus integration tests run when the private index is present; otherwise they are explicitly skipped. All 18 comparison and retrieval tests passed against the prepared private corpus. Additional encryption tests cover round-tripping, wrong keys and tampering.
 
 Coverage includes expansion and stop conditions, budgets, exhaustion, independent contexts and generations, cumulative decision costs, negative savings, abstention, missing citations, failures/refusals, provider contracts using a substituted transport, and source-page retrieval for every answerable example.
 

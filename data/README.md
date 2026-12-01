@@ -8,4 +8,4 @@ Supply the authorised `rag-index.json.gz` here to enable search, or build an ind
 python3 scripts/build_rag.py /path/to/authorised-pdfs --output data
 ```
 
-The hosted installation receives its private index separately and is protected by Vercel Authentication. Do not upload corpus files to the public repository.
+The hosted installation receives only `rag-index.enc`, encrypted with AES-256-GCM, with its key held in a server-only Vercel Secret. Vercel Authentication also protects the app. Do not upload corpus files to the public repository.
