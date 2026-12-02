@@ -90,6 +90,18 @@ only the page, never the key:
 Qwen reasons at length even at low effort, so about 110 of its 290 answers per run were cut off
 at the output limit (counted as missing, not wrong; the limit is raised for future runs).
 
+**Outside check: TriviaQA misinformation labels** (`qa_dataset.csv`, 453 answers from Gemma 4
+31B, each labelled by GPT-5.6 Sol as containing misinformation or not; 118 do). Jev saw the
+question, the reference answers and Gemma's answer, never the label:
+
+| How Jev was asked | AUROC | Agrees with label | Misinformation caught | False alarms | Agrees when sure |
+|---|---|---|---|---|---|
+| "Any factual error, in the answer or its added details?" | 0.953 | 91.6% | 97 / 118 | 17 / 335 | 98.8% (56% of rows) |
+| "Same answer as the reference?" | 0.846 | 85.4% | 81 / 118 | 29 / 335 | 90.3% (52% of rows) |
+
+906 Jev requests, $0.017. Wording the question to match the label definition matters (a right
+answer with a wrong added detail counts as misinformation in this dataset).
+
 What this means:
 
 * **Jev as a judge works**: as a filter in front of cheap LLMs it lets through about one wrong
