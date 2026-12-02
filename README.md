@@ -8,7 +8,7 @@ The app, diagrams and reports are in English. Live RAG calls support **OpenAI, A
 - [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
 - [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
-The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop, HTML reports, multi-provider support and golden evaluation in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
+The hosted web app runs [runtime commit `437eb94`](https://github.com/marcoscobo/elfmo-decision-lab/commit/437eb94384f26278f98b97802f1d1322c807dc3f), deployed on **2026-12-02** with the Siemens expansion, answer-verification loop, multi-provider support, selectable golden evaluation and **HTML/CSV reports**. Its private corpus revision is `acb172c391b1fa69` (170 documents, 39,682 passages); its golden archive revision is `895c1d17c37556e9` (two selectable datasets, 194 questions). Vercel Authentication protects all deployments. Source publication and private-corpus deployments remain separate operations.
 
 ## Two experiments, one repository
 
@@ -258,11 +258,11 @@ To force a rebuild, omit `--ensure`. The freshness check uses permitted source p
 
 The same Next.js source runs natively on Vercel; Docker is for reproducible local startup. A Git-only deployment cannot retrieve private documents because the public repository has no corpus. The hosted installation is managed separately from source publication; check deployment metadata for its source commit/corpus revision.
 
-1. Build the private index locally from the authorised dataset path.
+1. Build the private RAG index and golden archive locally from the authorised dataset path.
 2. Enable **Vercel Authentication for all deployments** on the target project before supplying any corpus.
-3. Run `npm run corpus:encrypt -- /secure/path/outside-the-repository/corpus-key`. This creates `data/rag-index.enc` using AES-256-GCM and, if needed, a new key file outside the repository. Keep that key private.
+3. Run `npm run corpus:encrypt -- /secure/path/outside-the-repository/corpus-key`. This creates `data/rag-index.enc` and `data/golden-datasets.enc` using AES-256-GCM and, if needed, a new key file outside the repository. Keep that key private.
 4. Set the key's value as the server-only Vercel Secret `RAG_INDEX_KEY`, scoped to the target environment.
-5. Deploy source and **only the encrypted index**, with the matching secret. Exclude plaintext indexes, manifests, PDFs, source text and key files from the upload. The index is included in file tracing for `/api/compare` and `/api/corpus`.
+5. Deploy source and **only the two encrypted archives**, with the matching secret. Exclude plaintext indexes, manifests, PDFs, source text and key files from the upload. The archives are included in server file tracing for the comparison, corpus and golden API routes; they are not public assets. `.vercelignore` restricts the upload to application source, build configuration and those two encrypted files. Jevkit is local-only and excluded from this deployment.
 6. Confirm anonymous access to the app and data routes is blocked before sharing the URL. Record the source commit and corpus revision separately.
 
 On Vercel the server requires encryption and does not fall back to plaintext. The app has no raw-index download route. Standalone CDN/storage uploads have their own access policy; deployment authentication does not protect them automatically. Live calls send selected question/evidence only to the chosen provider. OpenAI Responses uses storage disabled; each provider's own data and retention policies still apply.
