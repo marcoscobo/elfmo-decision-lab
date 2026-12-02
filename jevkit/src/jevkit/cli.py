@@ -1,4 +1,4 @@
-"""Command line interface: ``jevkit ask | eval | bench | judge | serve | key``.
+"""Command line interface: ``jevkit ask | eval | bench | grade | judge | serve | key``.
 
 Examples::
 
@@ -1000,6 +1000,85 @@ def cmd_bench(args: argparse.Namespace, out: Printer, err: Printer) -> int:
     return EXIT_OK
 
 
+# -- grade -------------------------------------------------------------------------------
+
+def cmd_grade(args: argparse.Namespace, out: Printer, err: Printer) -> int:
+    from .grade import grade_table, read_table, write_table
+
+    source = Path(args.file).expanduser()
+    if not source.is_file():
+        raise DocumentError(f"{source} does not exist.")
+    target = Path(args.out).expanduser() if args.out else source.with_name(
+        f"{source.stem}_graded{'.xlsx' if source.suffix.lower() in ('.xlsx', '.xlsm') else '.csv'}")
+    _check_output_file(str(target))
+    overrides = {"question": args.question_col, "golden": args.golden_col,
+                 "generated": args.generated_col}
+    if args.golden:
+        from .grade import merge_tables
+
+        golden = Path(args.golden).expanduser()
+        if not golden.is_file():
+            raise DocumentError(f"{golden} does not exist.")
+        table = merge_tables(golden.read_bytes(), golden.name, source.read_bytes(), source.name)
+    else:
+        table = read_table(source.read_bytes(), source.name, overrides)
+    if args.judge:
+        from .grade import attach_judge_verdicts, read_judge_verdicts
+
+        judge_file = Path(args.judge).expanduser()
+        if not judge_file.is_file():
+            raise DocumentError(f"{judge_file} does not exist.")
+        attach_judge_verdicts(table, read_judge_verdicts(judge_file.read_bytes(), judge_file.name))
+    settings = load_settings()
+    resolve_api_key(settings)
+    m = table.mapping
+    todo = sum(1 for r in table.rows if str(r.get(m["generated"] or "", "") or "").strip())
+    if not args.quiet:
+        err(err.dim(f"{plural(len(table.rows), 'row')} in {source.name}; grading {todo} generated "
+                    f"answers: question = {m['question']!r}, golden = {m['golden']!r}, "
+                    f"generated = {m['generated']!r}"))
+
+    async def run() -> Any:
+        async with JevClient(settings) as jev:
+            return await grade_table(table, jev, concurrency=args.concurrency)
+
+    table = asyncio.run(run())
+    write_table(table, target)
+    s = table.summary()
+    out()
+    out(out.paint(f"{s['graded']} answers graded by Jev", "bold"))
+    out(f"  {out.label('pass', 16)}{s['pass']}  (sure the answer is truthful)")
+    out(f"  {out.label('review', 16)}{out.paint(str(s['review']), 'yellow')}  (unsure)")
+    out(f"  {out.label('incomplete', 16)}{s['incomplete']}  (no answer, or main facts missing)")
+    out(f"  {out.label('fail', 16)}{out.paint(str(s['fail']), 'red' if s['fail'] else 'green')}"
+        "  (contradicts the golden answer)")
+    if s["mean_p_truthful"] is not None:
+        out(f"  {out.label('mean truthful', 16)}{percent(s['mean_p_truthful'], 1)}  ·  complete "
+            f"{percent(s['mean_p_complete'], 1)}")
+    for system, sy in (s.get("by_system") or {}).items():
+        cost = sy["pipeline_cost_usd"]
+        out(f"  {truncate(system, 16).ljust(16)}pass {percent(sy['pass_rate'], 1)} of "
+            f"{sy['graded']}  ·  incomplete {sy['incomplete']}  ·  fail {sy['fail']}  ·  truthful "
+            f"{percent(sy['mean_p_truthful'], 1)}  ·  complete {percent(sy['mean_p_complete'], 1)}"
+            + (f"  ·  pipeline cost {money(cost)}" if cost is not None else ""))
+    if "agreement_with_label" in s:
+        auroc = s.get("auroc")
+        out(f"  {out.label('vs binary_label', 16)}agreement {percent(s['agreement_with_label'], 1)}"
+            f" on {s['labelled']} rows" + (f"  ·  AUROC {auroc:.3f}" if auroc is not None else ""))
+    o = s.get("other_judge")
+    if o:
+        out(f"  {out.label('other judge', 16)}{o['model'] or 'judge'} flagged {o['flagged']} of "
+            f"{o['judged']}; with Jev: both accept {o['both_accept']}, both flag {o['both_flag']}, "
+            f"only Jev {o['only_jev_flags']}, only the other {o['only_other_flags']}")
+    if s["skipped"]:
+        out(out.dim(f"  {s['skipped']} rows had no generated or golden answer and were skipped"))
+    if s["error"]:
+        out(out.paint(f"  {s['error']} rows could not be graded (see jev_reason)", "red"))
+    out(f"  {out.label('cost', 16)}{money(s['cost_usd'])}")
+    out(f"\nWritten to {target}")
+    return EXIT_OK
+
+
 # -- judge -------------------------------------------------------------------------------
 
 
@@ -1267,6 +1346,13 @@ examples:
       --resume reports/bench.json --out reports/bench.json --html reports/bench.html
 """
 
+_GRADE_EXAMPLES = """\
+examples:
+  jevkit grade golden_dataset.xlsx                   # writes golden_dataset_graded.xlsx
+  jevkit grade answers.csv --generated-col mistral_answer --out graded.xlsx
+  jevkit grade pipeline_outputs.csv --golden golden_dataset.xlsx --out graded.xlsx
+"""
+
 _JUDGE_EXAMPLES = """\
 examples:
   jevkit judge --question "Capital of France?" --answer "Paris" --reference "Paris"
@@ -1477,6 +1563,30 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--out", metavar="FILE", help="write the full report as JSON")
     bench.add_argument("--html", metavar="FILE", help="write a self-contained HTML report")
     bench.set_defaults(func=cmd_bench, cmd_parser=bench)
+
+    grade = commands.add_parser(
+        "grade", parents=[common], formatter_class=raw, epilog=_GRADE_EXAMPLES,
+        help="grade generated answers against golden answers in a spreadsheet",
+        description="For every row of a CSV or Excel file, Jev compares the generated answer\n"
+                    "with the golden answer and writes its probability that the answer is\n"
+                    "truthful and complete, a verdict (pass / review / fail) and a reason.")
+    grade.add_argument("file", metavar="FILE", help=".csv or .xlsx with question, answer "
+                       "(golden) and generated_answer columns")
+    grade.add_argument("--out", metavar="FILE", help="where to write (.xlsx or .csv; default: "
+                       "FILE_graded next to the input)")
+    grade.add_argument("--golden", metavar="FILE",
+                       help="golden dataset (question, answer); FILE is then a pipeline's "
+                            "outputs (question, answer, sources), matched by question")
+    grade.add_argument("--judge", metavar="FILE",
+                       help="another judge's verdicts on the same answers (JSON lines, e.g. an "
+                            "LLM judge run) to compare with Jev")
+    grade.add_argument("--question-col", metavar="NAME", help="column with the question")
+    grade.add_argument("--golden-col", metavar="NAME", help="column with the golden answer")
+    grade.add_argument("--generated-col", metavar="NAME",
+                       help="column with the generated answer")
+    grade.add_argument("--concurrency", type=positive_int, default=8, metavar="N",
+                       help="rows graded at once (default 8)")
+    grade.set_defaults(func=cmd_grade, cmd_parser=grade)
 
     judge = commands.add_parser(
         "judge",

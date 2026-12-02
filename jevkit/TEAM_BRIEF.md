@@ -11,6 +11,7 @@ local Python toolkit for page/image questions and programmatic judging.
 | Answer/reference/context judging | `jevkit judge`, `Judge` |
 | Evaluation set scoring | `jevkit eval` |
 | Jev versus LLM on the same pages | `jevkit bench` |
+| Grade a pipeline's answers against a golden dataset (live, per answer: probability truthful and complete, pass / review / incomplete / fail) | web app "Grade answers" mode, `jevkit grade --golden`, `POST /api/evaluate` |
 | Evaluation integrations | Inspect AI and MLflow optional extras |
 
 ## Public and private material

@@ -45,6 +45,11 @@
         <span class="brand-mark" aria-hidden="true"><svg><use href="#i-check"/></svg></span>
         <span class="brand-name">Jev</span>
       </div>
+      <div class="segmented mode-switch" id="app-mode" role="radiogroup" aria-label="What to do">
+        <span class="segmented-thumb" aria-hidden="true"></span>
+        <button type="button" role="radio" aria-checked="true" data-mode="ask" class="segment">Ask documents</button>
+        <button type="button" role="radio" aria-checked="false" data-mode="evaluate" class="segment" tabindex="-1">Grade answers</button>
+      </div>
       <button class="status-pill" id="status" type="button" title="API key status">
         <span class="dot" aria-hidden="true"></span><span class="status-text">Checking key…</span>
       </button>
@@ -172,6 +177,77 @@
 
       <section class="answers" id="answers" aria-label="Answers"></section>
     </main>
+
+    <!-- Grade generated answers against golden answers -->
+    <section class="evaluate" id="evaluate" aria-labelledby="evaluate-title">
+      <div class="glass evaluate-card">
+        <h1 id="evaluate-title">Grade pipeline answers</h1>
+        <p class="lede">Load the golden dataset once, then drop the pipeline's outputs (questions, answers and sources). Jev pairs each answer with its golden answer and grades it while you watch: how likely it is to be truthful and complete, and which answers a person should check.</p>
+        <div class="eval-slots">
+          <div class="dropzone eval-slot" id="golden-drop" tabindex="0" role="button"
+               aria-label="Golden dataset: drop a spreadsheet, or press Enter to choose one">
+            <span class="slot-step" aria-hidden="true">1</span>
+            <p class="dropzone-title">Golden dataset</p>
+            <p class="dropzone-sub" id="golden-name">Columns question and answer · .xlsx or .csv</p>
+            <button class="btn btn-glass" type="button" id="golden-choose">Choose file</button>
+            <input type="file" id="golden-input" accept=".xlsx,.csv" hidden>
+          </div>
+          <div class="dropzone eval-slot" id="outputs-drop" tabindex="0" role="button"
+               aria-label="Pipeline outputs: drop a spreadsheet, or press Enter to choose one">
+            <span class="slot-step" aria-hidden="true">2</span>
+            <p class="dropzone-title">Pipeline outputs</p>
+            <p class="dropzone-sub" id="outputs-name">The RAG pipeline's report with its answers (question, answer, sources) · grading starts when dropped</p>
+            <button class="btn btn-glass" type="button" id="outputs-choose">Choose file</button>
+            <input type="file" id="outputs-input" accept=".xlsx,.csv" hidden>
+          </div>
+          <div class="dropzone eval-slot eval-slot-optional" id="judge-drop" tabindex="0" role="button"
+               aria-label="Optional: another judge's verdicts, drop a JSON lines file or press Enter to choose one">
+            <span class="slot-step" aria-hidden="true">3</span>
+            <p class="dropzone-title">Other judge's verdicts <span class="optional">optional</span></p>
+            <p class="dropzone-sub" id="judge-name">e.g. an LLM judge run (.jsonl) · shown next to Jev's grades</p>
+            <button class="btn btn-glass" type="button" id="judge-choose">Choose file</button>
+            <input type="file" id="judge-input" accept=".jsonl,.json" hidden>
+          </div>
+        </div>
+        <div class="eval-run">
+          <button class="btn btn-primary" type="button" id="eval-run" disabled>Grade with Jev</button>
+          <p class="hint" id="eval-hint">Already have one file with question, answer and generated_answer? <button class="link-button" type="button" id="eval-choose">Grade that file</button></p>
+          <input type="file" id="eval-input" accept=".xlsx,.csv" hidden>
+        </div>
+        <p class="form-error" id="eval-error" role="alert" hidden></p>
+        <div class="eval-progress" id="eval-progress" hidden>
+          <div class="eval-progress-track"><span id="eval-progress-bar"></span></div>
+          <span id="eval-progress-text">Jev is grading…</span>
+        </div>
+      </div>
+
+      <div class="eval-results" id="eval-results" hidden>
+        <div class="eval-summary" id="eval-summary"></div>
+        <div class="glass eval-systems" id="eval-systems" hidden></div>
+        <div class="glass eval-systems" id="eval-judges" hidden></div>
+        <div class="eval-toolbar">
+          <div class="segmented eval-filter" id="eval-filter" role="radiogroup" aria-label="Show rows">
+            <span class="segmented-thumb" aria-hidden="true"></span>
+            <button type="button" role="radio" aria-checked="true" data-filter="all" class="segment">All</button>
+            <button type="button" role="radio" aria-checked="false" data-filter="review" class="segment" tabindex="-1">Review</button>
+            <button type="button" role="radio" aria-checked="false" data-filter="incomplete" class="segment" tabindex="-1">Incomplete</button>
+            <button type="button" role="radio" aria-checked="false" data-filter="fail" class="segment" tabindex="-1">Fail</button>
+            <button type="button" role="radio" aria-checked="false" data-filter="pass" class="segment" tabindex="-1">Pass</button>
+          </div>
+          <div class="eval-downloads">
+            <a class="btn btn-glass" id="eval-xlsx" href="#" download>Download Excel</a>
+            <a class="btn btn-glass" id="eval-csv" href="#" download>CSV</a>
+          </div>
+        </div>
+        <div class="glass eval-table-wrap">
+          <table class="eval-table">
+            <thead id="eval-head"><tr><th class="num">#</th><th>Question</th><th>Golden answer</th><th>Pipeline answer and sources</th>
+              <th>Truthful</th><th class="num">Complete</th><th>Verdict</th></tr></thead>
+            <tbody id="eval-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </div>
 
   <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">

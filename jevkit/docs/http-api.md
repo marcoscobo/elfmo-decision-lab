@@ -148,6 +148,22 @@ level, may be fractional) and `level`; locate answers have `box` with `left`, `t
 `reference`, a `context` or both; with neither, the answer is `bad_request` (400) and no Jev
 request is made. See `docs/integrations.md`.
 
+## Grading generated answers against golden answers
+
+`POST /api/evaluate` (multipart) with either `golden` (question, answer) and `outputs`
+(question, answer, sources), matched by `question_id` or question text, or one `file` with
+question, answer and generated_answer columns (optional `question_col`, `golden_col`,
+`generated_col` to name them). CSV or .xlsx, up to 20 MB each. Every row gets `p_truthful`,
+`p_complete`, `verdict` (`pass` / `review` / `fail` / `skipped`) and `reason`.
+
+With `stream=true` the response is NDJSON, one JSON object per line, so a page can show rows
+as Jev grades them: `{"type": "start", "id", "total", "rows", "match"}`, then one
+`{"type": "row", "row", "p_truthful", "p_complete", "verdict", ...}` per row in the order they
+finish, then `{"type": "done", "id", "summary"}`. Without it, one JSON object with all rows.
+
+`GET /api/evaluate/{id}/download?format=xlsx|csv` returns the graded table (the 8 most recent
+runs are kept in memory).
+
 ## Example with curl
 
 curl sends no `Origin` header, so the cross-site check does not get in its way.
