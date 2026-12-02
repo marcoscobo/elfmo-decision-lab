@@ -967,7 +967,7 @@
     progressText: $("#eval-progress-text"),
     results: $("#eval-results"), summary: $("#eval-summary"), systems: $("#eval-systems"),
     filter: $("#eval-filter"),
-    rows: $("#eval-rows"), xlsx: $("#eval-xlsx"), csv: $("#eval-csv"),
+    rows: $("#eval-rows"), head: $("#eval-head"), xlsx: $("#eval-xlsx"), csv: $("#eval-csv"),
   };
   const evalFiles = { golden: null, outputs: null, single: null };
   let evalData = null;
@@ -975,6 +975,37 @@
   let evalRunning = false;
   let evalRenderQueued = false;
   const freshRows = new Set();
+
+  let evalH2H = "any";  // head-to-head filter when several pipelines are compared
+
+  const prettySystem = (name) => String(name).replace(/_/g, " ").replace(/\brag\b/gi, "RAG").replace(/^\w/, (c) => c.toUpperCase());
+  const systemNames = () => [...new Set((evalData?.rows || []).map((r) => r.system).filter(Boolean))];
+
+  function questionGroups() {
+    const groups = new Map();
+    for (const r of evalData.rows) {
+      if (!groups.has(r.question)) groups.set(r.question, { question: r.question, golden: r.golden, by: {} });
+      groups.get(r.question).by[r.system] = r;
+    }
+    return [...groups.values()];
+  }
+
+  /** "all", "none", "only:<pipeline>", "some" (several but not all pass) or "pending". */
+  function headToHead(group, names) {
+    if (names.some((n) => !group.by[n] || group.by[n].verdict === "pending")) return "pending";
+    const passed = names.filter((n) => group.by[n].verdict === "pass");
+    if (passed.length === names.length) return "all";
+    if (!passed.length) return "none";
+    return passed.length === 1 ? `only:${passed[0]}` : "some";
+  }
+
+  function resultLabel(cat, names) {
+    if (cat === "pending") return "grading…";
+    if (cat === "all") return names.length === 2 ? "Both pass" : "All pass";
+    if (cat === "none") return names.length === 2 ? "Neither passes" : "None passes";
+    if (cat.startsWith("only:")) return `Only ${prettySystem(cat.slice(5))} passes`;
+    return "Some pass";
+  }
 
   function setMode(mode) {
     el.app.dataset.mode = mode;
@@ -1004,7 +1035,7 @@
       const costs = rows.map((r) => r.pipeline_cost).filter((c) => typeof c === "number");
       const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
       return h("tr", {},
-        h("td", {}, h("span", { class: "system-tag", text: name })),
+        h("td", {}, h("span", { class: "system-tag", text: prettySystem(name) })),
         h("td", { class: "num", text: graded.length ? pct(count("pass") / graded.length) : "–" }),
         h("td", { class: "num", text: String(count("pass")) }),
         h("td", { class: "num", text: String(count("review")) }),
@@ -1028,46 +1059,104 @@
     const s = evalSummary();
     const final = evalData.summary;
     const stat = (value, label, cls = "") => h("div", { class: `eval-stat ${cls}` }, h("b", { text: value }), h("span", { text: label }));
-    const stats = [
-      stat(String(s.pass), "pass: Jev is sure the answer is truthful", "pass"),
-      stat(String(s.review), "review: Jev is unsure", "review"),
-      stat(String(s.incomplete), "incomplete: no answer, or main facts missing", "incomplete"),
-      stat(String(s.fail), "fail: contradicts the golden answer", "fail"),
-      stat(s.mean_t == null ? "–" : pct(s.mean_t), "average probability truthful"),
-      stat(s.mean_c == null ? "–" : pct(s.mean_c), "average probability complete"),
-    ];
+    const names = systemNames();
+    const multi = names.length >= 2;
+    let stats;
+    if (multi) {
+      // Several pipelines answered the same questions: compare them question by question.
+      const groups = questionGroups();
+      const cats = groups.map((g) => headToHead(g, names));
+      const count = (c) => cats.filter((x) => x === c).length;
+      const tile = (key, value, label, cls) => h("button", {
+        type: "button", class: `eval-stat h2h ${cls}${evalH2H === key ? " is-active" : ""}`,
+        "aria-pressed": String(evalH2H === key),
+        onclick: () => { evalH2H = evalH2H === key ? "any" : key; renderEval(); },
+      }, h("b", { text: value }), h("span", { text: label }));
+      stats = [
+        stat(String(groups.length), `questions, each answered by ${names.length} pipelines`),
+        tile("all", String(count("all")), names.length === 2 ? "both pipelines pass" : "every pipeline passes", "pass"),
+        ...names.map((n) => tile(`only:${n}`, String(count(`only:${n}`)), `only ${prettySystem(n)} passes`, "review")),
+        tile("none", String(count("none")), names.length === 2 ? "neither pipeline passes" : "no pipeline passes", "fail"),
+      ];
+    } else {
+      stats = [
+        stat(String(s.pass), "pass: Jev is sure the answer is truthful", "pass"),
+        stat(String(s.review), "review: Jev is unsure", "review"),
+        stat(String(s.incomplete), "incomplete: no answer, or main facts missing", "incomplete"),
+        stat(String(s.fail), "fail: contradicts the golden answer", "fail"),
+        stat(s.mean_t == null ? "–" : pct(s.mean_t), "average probability truthful"),
+        stat(s.mean_c == null ? "–" : pct(s.mean_c), "average probability complete"),
+      ];
+    }
     const match = evalData.match;
     if (match && Object.keys(match).length) {
       stats.push(stat(`${match.matched_outputs}/${match.outputs}`, `outputs matched to a golden question (by ${match.matched_on})`));
     }
     if (final?.agreement_with_label != null) stats.push(stat(pct(final.agreement_with_label), `agrees with binary_label (${final.labelled} rows)`));
-    if (final) stats.push(stat(money(final.cost_usd || 0), `${plural(final.graded, "answer")} graded`));
+    if (final) stats.push(stat(money(final.cost_usd || 0), `Jev's cost for ${plural(final.graded, "answer")}`));
     evalEl.summary.replaceChildren(...stats);
     renderSystems();
 
-    const rows = evalData.rows.filter((r) => evalFilter === "all" || r.verdict === evalFilter);
     const bar = (p) => p == null
       ? h("span", { class: "muted", text: "–" })
       : h("span", { class: "eval-bar" }, h("i", { style: `--p:${Math.round(p * 100)}%` }), pct(p));
-    evalEl.rows.replaceChildren(...rows.map((r) => h("tr", {
-      class: freshRows.has(r.row) ? "is-new" : "",
-      title: r.reason || "",
-      onclick: (e) => e.currentTarget.classList.toggle("open"),
-    },
-      h("td", { class: "num", text: String(r.row) }),
-      h("td", { class: "text" }, h("div", { class: "clamp", text: r.question }),
-        r.system ? h("span", { class: "system-tag", text: r.system }) : null,
-        r.outcome ? h("span", { class: "outcome-tag", text: `pipeline: ${r.outcome.replace(/_/g, " ")}` }) : null),
-      h("td", { class: "text" }, h("div", { class: "clamp", text: r.golden })),
-      h("td", { class: "text" },
-        h("div", { class: "clamp", text: (r.generated || "No answer for this question").replace(/\*\*|__/g, "") }),
-        r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null),
-      h("td", {}, bar(r.p_truthful)),
-      h("td", { class: "num", text: r.p_complete == null ? "–" : pct(r.p_complete) }),
-      h("td", {}, h("span", { class: `verdict-chip ${r.verdict}`, text: r.verdict === "pending" ? "grading…" : r.verdict })),
-    )));
-    if (!rows.length) {
-      evalEl.rows.replaceChildren(h("tr", {}, h("td", { colspan: "7", class: "muted", text: "No rows with this verdict." })));
+    const chip = (verdict) => h("span", { class: `verdict-chip ${verdict}`, text: verdict === "pending" ? "grading…" : verdict });
+    const answerText = (r) => (r.generated || "No answer for this question").replace(/\*\*|__/g, "");
+
+    if (multi) {
+      evalEl.head.replaceChildren(h("tr", {},
+        h("th", { class: "num", text: "#" }), h("th", { text: "Question and golden answer" }),
+        ...names.map((n) => h("th", { text: prettySystem(n) })), h("th", { text: "Result" })));
+      const groups = questionGroups().filter((g) => {
+        const cat = headToHead(g, names);
+        if (evalH2H !== "any" && cat !== evalH2H) return false;
+        return evalFilter === "all" || names.some((n) => g.by[n]?.verdict === evalFilter);
+      });
+      evalEl.rows.replaceChildren(...groups.map((g, index) => {
+        const cat = headToHead(g, names);
+        const fresh = names.some((n) => g.by[n] && freshRows.has(g.by[n].row));
+        return h("tr", { class: fresh ? "is-new" : "", onclick: (e) => e.currentTarget.classList.toggle("open") },
+          h("td", { class: "num", text: String(index + 1) }),
+          h("td", { class: "text" }, h("div", { class: "clamp q-text", text: g.question }),
+            h("div", { class: "clamp golden-text", text: `Golden: ${g.golden}` })),
+          ...names.map((n) => {
+            const r = g.by[n];
+            if (!r) return h("td", { class: "muted", text: "–" });
+            return h("td", { class: "text pipe-cell", title: r.reason || "" },
+              h("div", { class: "pipe-head" }, chip(r.verdict),
+                r.p_truthful == null ? null : h("span", { class: "pipe-scores", text: `truthful ${pct(r.p_truthful)} · complete ${pct(r.p_complete ?? 0)}` })),
+              h("div", { class: "clamp", text: answerText(r) }),
+              r.outcome && r.outcome !== "answer" ? h("span", { class: "outcome-tag", text: `pipeline: ${r.outcome.replace(/_/g, " ")}` }) : null,
+              r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null);
+          }),
+          h("td", {}, h("span", { class: `result-tag ${cat.startsWith("only:") ? "only" : cat}`, text: resultLabel(cat, names) })));
+      }));
+      if (!groups.length) {
+        evalEl.rows.replaceChildren(h("tr", {}, h("td", { colspan: String(names.length + 3), class: "muted", text: "No questions match this filter." })));
+      }
+    } else {
+      evalEl.head.replaceChildren(h("tr", {}, ...["#", "Question", "Golden answer", "Pipeline answer and sources", "Truthful", "Complete", "Verdict"]
+        .map((t, i) => h("th", { class: i === 0 || i === 5 ? "num" : "", text: t }))));
+      const rows = evalData.rows.filter((r) => evalFilter === "all" || r.verdict === evalFilter);
+      evalEl.rows.replaceChildren(...rows.map((r) => h("tr", {
+        class: freshRows.has(r.row) ? "is-new" : "",
+        title: r.reason || "",
+        onclick: (e) => e.currentTarget.classList.toggle("open"),
+      },
+        h("td", { class: "num", text: String(r.row) }),
+        h("td", { class: "text" }, h("div", { class: "clamp", text: r.question }),
+          r.outcome ? h("span", { class: "outcome-tag", text: `pipeline: ${r.outcome.replace(/_/g, " ")}` }) : null),
+        h("td", { class: "text" }, h("div", { class: "clamp", text: r.golden })),
+        h("td", { class: "text" },
+          h("div", { class: "clamp", text: answerText(r) }),
+          r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null),
+        h("td", {}, bar(r.p_truthful)),
+        h("td", { class: "num", text: r.p_complete == null ? "–" : pct(r.p_complete) }),
+        h("td", {}, chip(r.verdict)),
+      )));
+      if (!rows.length) {
+        evalEl.rows.replaceChildren(h("tr", {}, h("td", { colspan: "7", class: "muted", text: "No rows with this verdict." })));
+      }
     }
     freshRows.clear();
     const done = s.graded + s.skipped + evalData.rows.filter((r) => r.verdict === "error").length;
@@ -1118,6 +1207,7 @@
       let buffer = "";
       const handle = (message) => {
         if (message.type === "start") {
+          evalH2H = "any";
           evalData = { id: message.id, filename: message.filename, match: message.match, summary: null,
             rows: message.rows.map((r) => ({ ...r, verdict: "pending", p_truthful: null, p_complete: null })) };
           evalEl.results.hidden = false;
