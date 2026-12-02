@@ -965,7 +965,8 @@
     run: $("#eval-run"), choose: $("#eval-choose"), input: $("#eval-input"), hint: $("#eval-hint"),
     error: $("#eval-error"), progress: $("#eval-progress"), progressBar: $("#eval-progress-bar"),
     progressText: $("#eval-progress-text"),
-    results: $("#eval-results"), summary: $("#eval-summary"), filter: $("#eval-filter"),
+    results: $("#eval-results"), summary: $("#eval-summary"), systems: $("#eval-systems"),
+    filter: $("#eval-filter"),
     rows: $("#eval-rows"), xlsx: $("#eval-xlsx"), csv: $("#eval-csv"),
   };
   const evalFiles = { golden: null, outputs: null, single: null };
@@ -987,7 +988,38 @@
     const count = (v) => rows.filter((r) => r.verdict === v).length;
     const mean = (key) => (graded.length ? graded.reduce((s, r) => s + (r[key] || 0), 0) / graded.length : null);
     return { graded: graded.length, total: rows.length, pass: count("pass"), review: count("review"),
-      fail: count("fail"), skipped: count("skipped"), mean_t: mean("p_truthful"), mean_c: mean("p_complete") };
+      incomplete: count("incomplete"), fail: count("fail"), skipped: count("skipped"),
+      mean_t: mean("p_truthful"), mean_c: mean("p_complete") };
+  }
+
+  function renderSystems() {
+    const names = [...new Set((evalData?.rows || []).map((r) => r.system).filter(Boolean))];
+    evalEl.systems.hidden = names.length < 2;
+    if (names.length < 2) return;
+    const row = (name) => {
+      const rows = evalData.rows.filter((r) => r.system === name);
+      const graded = rows.filter((r) => r.p_truthful != null);
+      const count = (v) => rows.filter((r) => r.verdict === v).length;
+      const mean = (key) => (graded.length ? graded.reduce((s, r) => s + (r[key] || 0), 0) / graded.length : null);
+      const costs = rows.map((r) => r.pipeline_cost).filter((c) => typeof c === "number");
+      const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
+      return h("tr", {},
+        h("td", {}, h("span", { class: "system-tag", text: name })),
+        h("td", { class: "num", text: graded.length ? pct(count("pass") / graded.length) : "–" }),
+        h("td", { class: "num", text: String(count("pass")) }),
+        h("td", { class: "num", text: String(count("review")) }),
+        h("td", { class: "num", text: String(count("incomplete")) }),
+        h("td", { class: "num", text: String(count("fail")) }),
+        h("td", { class: "num", text: mean("p_truthful") == null ? "–" : pct(mean("p_truthful")) }),
+        h("td", { class: "num", text: mean("p_complete") == null ? "–" : pct(mean("p_complete")) }),
+        h("td", { class: "num", text: cost == null ? "–" : money(cost) }));
+    };
+    evalEl.systems.replaceChildren(
+      h("h3", { text: "Pipelines compared" }),
+      h("table", {},
+        h("thead", {}, h("tr", {}, ...["Pipeline", "Pass rate", "Pass", "Review", "Incomplete", "Fail", "Truthful", "Complete", "Pipeline cost"]
+          .map((t, i) => h("th", { class: i ? "num" : "", text: t })))),
+        h("tbody", {}, ...names.map(row))));
   }
 
   function renderEval() {
@@ -999,7 +1031,8 @@
     const stats = [
       stat(String(s.pass), "pass: Jev is sure the answer is truthful", "pass"),
       stat(String(s.review), "review: Jev is unsure", "review"),
-      stat(String(s.fail), "fail: Jev is sure it is not", "fail"),
+      stat(String(s.incomplete), "incomplete: no answer, or main facts missing", "incomplete"),
+      stat(String(s.fail), "fail: contradicts the golden answer", "fail"),
       stat(s.mean_t == null ? "–" : pct(s.mean_t), "average probability truthful"),
       stat(s.mean_c == null ? "–" : pct(s.mean_c), "average probability complete"),
     ];
@@ -1010,6 +1043,7 @@
     if (final?.agreement_with_label != null) stats.push(stat(pct(final.agreement_with_label), `agrees with binary_label (${final.labelled} rows)`));
     if (final) stats.push(stat(money(final.cost_usd || 0), `${plural(final.graded, "answer")} graded`));
     evalEl.summary.replaceChildren(...stats);
+    renderSystems();
 
     const rows = evalData.rows.filter((r) => evalFilter === "all" || r.verdict === evalFilter);
     const bar = (p) => p == null
@@ -1021,7 +1055,9 @@
       onclick: (e) => e.currentTarget.classList.toggle("open"),
     },
       h("td", { class: "num", text: String(r.row) }),
-      h("td", { class: "text" }, h("div", { class: "clamp", text: r.question })),
+      h("td", { class: "text" }, h("div", { class: "clamp", text: r.question }),
+        r.system ? h("span", { class: "system-tag", text: r.system }) : null,
+        r.outcome ? h("span", { class: "outcome-tag", text: `pipeline: ${r.outcome.replace(/_/g, " ")}` }) : null),
       h("td", { class: "text" }, h("div", { class: "clamp", text: r.golden })),
       h("td", { class: "text" },
         h("div", { class: "clamp", text: (r.generated || "No answer for this question").replace(/\*\*|__/g, "") }),

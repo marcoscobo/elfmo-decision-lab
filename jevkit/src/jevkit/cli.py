@@ -879,11 +879,18 @@ def cmd_grade(args: argparse.Namespace, out: Printer, err: Printer) -> int:
     out(out.paint(f"{s['graded']} answers graded by Jev", "bold"))
     out(f"  {out.label('pass', 16)}{s['pass']}  (sure the answer is truthful)")
     out(f"  {out.label('review', 16)}{out.paint(str(s['review']), 'yellow')}  (unsure)")
+    out(f"  {out.label('incomplete', 16)}{s['incomplete']}  (no answer, or main facts missing)")
     out(f"  {out.label('fail', 16)}{out.paint(str(s['fail']), 'red' if s['fail'] else 'green')}"
-        "  (sure it is not)")
+        "  (contradicts the golden answer)")
     if s["mean_p_truthful"] is not None:
         out(f"  {out.label('mean truthful', 16)}{percent(s['mean_p_truthful'], 1)}  ·  complete "
             f"{percent(s['mean_p_complete'], 1)}")
+    for system, sy in (s.get("by_system") or {}).items():
+        cost = sy["pipeline_cost_usd"]
+        out(f"  {truncate(system, 16).ljust(16)}pass {percent(sy['pass_rate'], 1)} of "
+            f"{sy['graded']}  ·  incomplete {sy['incomplete']}  ·  fail {sy['fail']}  ·  truthful "
+            f"{percent(sy['mean_p_truthful'], 1)}  ·  complete {percent(sy['mean_p_complete'], 1)}"
+            + (f"  ·  pipeline cost {money(cost)}" if cost is not None else ""))
     if "agreement_with_label" in s:
         auroc = s.get("auroc")
         out(f"  {out.label('vs binary_label', 16)}agreement {percent(s['agreement_with_label'], 1)}"

@@ -20,6 +20,7 @@ import asyncio
 import csv
 import io
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -35,11 +36,15 @@ TRUTHFUL_QUESTION = (
     "Is everything the generated_answer states consistent with the golden_answer: does no "
     "number, unit, material, product name, layer, standard or other fact in it contradict the "
     "golden_answer? Leaving details out is fine. If the golden_answer says the item does not "
-    "exist or was removed, an answer that describes it anyway is not consistent."
+    "exist or was removed, an answer that describes it anyway is not consistent; if the "
+    "golden_answer gives the item, an answer saying it does not exist is not consistent."
 )
 COMPLETE_QUESTION = (
-    "Does the generated_answer give the main facts of the golden_answer (for a layer: which "
-    "layer, its thickness and its material or product), with nothing important missing?"
+    "Does the generated_answer actually answer the question with the main facts of the "
+    "golden_answer (for a layer: which layer, its thickness and its material or product), with "
+    "nothing important missing? An answer that declines or says no answer could be found does "
+    "not, unless the golden_answer itself says the item does not exist or is not in the "
+    "document, in which case saying so is the main fact."
 )
 #: Accepted column names, first match wins (case and spaces do not matter).
 COLUMN_NAMES: dict[str, tuple[str, ...]] = {
@@ -74,7 +79,7 @@ class GradeResult(BaseModel):
     row: int
     p_truthful: float | None = None
     p_complete: float | None = None
-    verdict: str = "skipped"  # pass | review | fail | skipped | error
+    verdict: str = "skipped"  # pass | review | incomplete | fail | skipped | error
     reason: str = ""
     error: str | None = None
 
@@ -95,7 +100,7 @@ class GradeTable(BaseModel):
         graded = [r for r in self.results if r.p_truthful is not None]
         n = len(graded)
         counts = {v: sum(1 for r in self.results if r.verdict == v)
-                  for v in ("pass", "review", "fail", "skipped", "error")}
+                  for v in VERDICTS}
         out: dict[str, Any] = {
             "rows": len(self.rows), "graded": n, **counts,
             "mean_p_truthful": (sum(r.p_truthful or 0 for r in graded) / n) if n else None,
@@ -103,6 +108,9 @@ class GradeTable(BaseModel):
             "cost_usd": self.usage.cost, "requests": self.usage.requests,
             **({"match": self.match} if self.match else {}),
         }
+        systems = sorted({str(row.get("system", "")) for row in self.rows} - {""})
+        if systems:
+            out["by_system"] = {name: self._system_summary(name) for name in systems}
         label_col = self.mapping.get("label")
         if label_col:  # 1 = the generated answer is wrong
             pairs = []
@@ -118,6 +126,35 @@ class GradeTable(BaseModel):
 
                 out["auroc"] = auroc([p for p, _ in pairs], [ok for _, ok in pairs])
         return out
+
+
+    def _system_summary(self, system: str) -> dict[str, Any]:
+        """Grades of one pipeline (rows whose "system" is ``system``)."""
+        indices = {i for i, row in enumerate(self.rows) if row.get("system") == system}
+        results = [r for r in self.results if r.row in indices]
+        graded = [r for r in results if r.p_truthful is not None]
+        n = len(graded)
+        costs = [_number(self.rows[i].get("pipeline_cost")) for i in indices]
+        known = [c for c in costs if c is not None]
+        return {
+            "answers": len(indices), "graded": n,
+            **{v: sum(1 for r in results if r.verdict == v) for v in VERDICTS},
+            "pass_rate": (sum(1 for r in graded if r.verdict == "pass") / n) if n else None,
+            "mean_p_truthful": (sum(r.p_truthful or 0 for r in graded) / n) if n else None,
+            "mean_p_complete": (sum(r.p_complete or 0 for r in graded) / n) if n else None,
+            "pipeline_cost_usd": sum(known) if known else None,
+        }
+
+
+VERDICTS = ("pass", "review", "incomplete", "fail", "skipped", "error")
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _norm(name: str) -> str:
@@ -180,11 +217,12 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
         raise DocumentError(f"{Path(golden_name).name}: needs a question column and an answer "
                             "column (e.g. question, answer).")
     oq = _pick(o_cols, OUTPUT_COLUMN_NAMES["question"])
-    oa = _pick(o_cols, OUTPUT_COLUMN_NAMES["generated"])
-    if not oq or not oa:
+    systems = answer_columns(o_cols)
+    if not oq or not systems:
         raise DocumentError(f"{Path(outputs_name).name}: needs a question column and an answer "
                             "column (e.g. question, answer, sources).")
     os_ = _pick(o_cols, OUTPUT_COLUMN_NAMES["sources"])
+    chunks_col = _pick(o_cols, ("chunks_used", "chunks", "retrieved_chunks"))
     gid, oid = _pick(g_cols, ID_NAMES), _pick(o_cols, ID_NAMES)
     by_id = bool(gid and oid)
 
@@ -197,6 +235,7 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
     rows: list[dict[str, Any]] = []
     matched: set[str] = set()
     unmatched_outputs = 0
+    multi = len(systems) > 1
     for out in o_rows:
         k = key(out, oq, oid)
         g = golden.get(k)
@@ -204,23 +243,79 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
             unmatched_outputs += 1
             continue
         matched.add(k)
-        rows.append({"question": str(g.get(gq, "") or ""),
-                     "golden_answer": str(g.get(ga, "") or ""),
-                     "generated_answer": str(out.get(oa, "") or ""),
-                     "sources": str(out.get(os_, "") or "") if os_ else ""})
+        chunk_pages = _chunk_pages(str(out.get(chunks_col, "") or "")) if chunks_col else {}
+        for system, column in systems.items():
+            answer = str(out.get(column, "") or "")
+            sources = str(out.get(os_, "") or "") if os_ else _cited(answer, chunk_pages)
+            row: dict[str, Any] = {"question": str(g.get(gq, "") or ""),
+                                   "golden_answer": str(g.get(ga, "") or ""),
+                                   "generated_answer": answer, "sources": sources}
+            if multi:
+                row["system"] = system
+                outcome = _pick(o_cols, (f"{system}_outcome",))
+                cost = _pick(o_cols, (f"{system}_total_recorded_cost_usd", f"{system}_cost_usd",
+                                      f"{system}_cost"))
+                row["outcome"] = str(out.get(outcome, "") or "") if outcome else ""
+                row["pipeline_cost"] = _number(out.get(cost)) if cost else None
+            rows.append(row)
     missing = [r for k, r in golden.items() if k not in matched]
     for g in missing:
-        rows.append({"question": str(g.get(gq, "") or ""),
-                     "golden_answer": str(g.get(ga, "") or ""), "generated_answer": "",
-                     "sources": ""})
+        for system in systems if multi else [""]:
+            empty: dict[str, Any] = {"question": str(g.get(gq, "") or ""),
+                                     "golden_answer": str(g.get(ga, "") or ""),
+                                     "generated_answer": "", "sources": ""}
+            if multi:
+                empty.update(system=system, outcome="", pipeline_cost=None)
+            rows.append(empty)
     match = {"golden_questions": len(golden), "outputs": len(o_rows),
              "matched_outputs": len(o_rows) - unmatched_outputs,
              "outputs_without_golden": unmatched_outputs,
              "golden_without_output": len(missing), "matched_on": "id" if by_id else "question",
              "golden_columns": {"question": gq, "answer": ga},
-             "output_columns": {"question": oq, "answer": oa, "sources": os_}}
-    return GradeTable(columns=["question", "golden_answer", "generated_answer", "sources"],
-                      rows=rows, mapping=dict(MERGED), match=match)
+             "output_columns": {"question": oq, "answers": systems, "sources": os_ or chunks_col},
+             "systems": list(systems) if multi else []}
+    columns = ["question", "golden_answer", "generated_answer", "sources"]
+    if multi:
+        columns = ["question", "system", "outcome", "golden_answer", "generated_answer",
+                   "sources", "pipeline_cost"]
+    return GradeTable(columns=columns, rows=rows, mapping=dict(MERGED), match=match)
+
+
+def answer_columns(columns: Sequence[str]) -> dict[str, str]:
+    """The answer column(s) of a pipeline's output, by system name.
+
+    Several columns ending in "answer" (e.g. large_rag_answer, adaptive_rag_answer) are
+    separate pipelines to compare; otherwise the usual names (answer, generated_answer, ...).
+    """
+    golden_like = {"goldenanswer", "referenceanswer", "expectedanswer", "correctanswer"}
+    several = [c for c in columns if _norm(c).endswith("answer") and _norm(c) != "answer"
+               and _norm(c) not in golden_like and not _norm(c).endswith("modelanswer")]
+    if len(several) > 1:
+        return {c[: -len("_answer")] if c.lower().endswith("_answer") else c: c for c in several}
+    one = _pick(columns, OUTPUT_COLUMN_NAMES["generated"])
+    return {"answer": one} if one else {}
+
+
+_CHUNK_HEADER = re.compile(r"^\[[^\]|]*\|[^\]]*?\|\s*chunk\s+([^|\]]+?)\s*\|\s*([^|\]]+?)\s*\|"
+                           r"\s*page\s+(\d+)", re.M)
+_CITATION = re.compile(r"\[([A-Za-z]+-[0-9A-Za-z]+-p\d+-\d+)\]")
+
+
+def _chunk_pages(chunks: str) -> dict[str, tuple[str, int]]:
+    """Chunk id -> (document, page) from a "chunks_used" text with [... | chunk ID | doc |
+    page N | ...] headers."""
+    return {m.group(1): (m.group(2), int(m.group(3))) for m in _CHUNK_HEADER.finditer(chunks)}
+
+
+def _cited(answer: str, chunk_pages: Mapping[str, tuple[str, int]]) -> str:
+    """The document pages an answer cites by chunk id, e.g. "RY003_EN.pdf p.14"."""
+    pages: dict[str, list[int]] = {}
+    for chunk in dict.fromkeys(_CITATION.findall(answer)):
+        doc, page = chunk_pages.get(chunk, ("", 0))
+        if doc and page not in pages.setdefault(doc, []):
+            pages[doc].append(page)
+    return "; ".join(f"{doc} p.{', '.join(str(p) for p in sorted(ps))}"
+                     for doc, ps in pages.items())
 
 
 def read_rows(data: bytes, filename: str) -> tuple[list[str], list[dict[str, Any]]]:
@@ -229,6 +324,7 @@ def read_rows(data: bytes, filename: str) -> tuple[list[str], list[dict[str, Any
     if suffix in (".xlsx", ".xlsm"):
         columns, rows = _read_xlsx(data)
     elif suffix in (".csv", ".txt", ""):
+        csv.field_size_limit(2**31 - 1)  # pipeline reports carry whole retrieved chunks per cell
         text = data.decode("utf-8-sig", errors="replace")
         reader = csv.DictReader(io.StringIO(text))
         columns = [c for c in (reader.fieldnames or []) if c is not None]
@@ -301,10 +397,9 @@ async def grade_table(table: GradeTable, client: Any, *, concurrency: int = 8,
         p_full = answers["complete"].p_yes
         if p_true is None or not math.isfinite(p_true):
             return GradeResult(row=index, verdict="error", reason="Jev gave no probability.")
-        verdict = ("pass" if p_true >= threshold else "fail" if p_true <= 1 - threshold
-                   else "review")
+        verdict = verdict_for(p_true, p_full, threshold)
         reason = (f"Jev is {p_true * 100:.0f}% sure the answer is truthful and "
-                  f"{(p_full or 0) * 100:.0f}% sure it is complete.")
+                  f"{(p_full or 0) * 100:.0f}% sure it answers the question completely.")
         return GradeResult(row=index, p_truthful=p_true, p_complete=p_full, verdict=verdict,
                            reason=reason)
 
@@ -316,6 +411,19 @@ async def grade_table(table: GradeTable, client: Any, *, concurrency: int = 8,
 
     table.results = list(await asyncio.gather(*(run(i, r) for i, r in enumerate(table.rows))))
     return table
+
+
+def verdict_for(p_truthful: float, p_complete: float | None, threshold: float) -> str:
+    """fail: contradicts the golden answer (sure), or likely wrong and not answering;
+    incomplete: likely truthful but declines or misses main facts; pass: sure it is truthful
+    and it answers; review: anything in between."""
+    if p_truthful <= 1 - threshold:
+        return "fail"
+    if p_complete is not None and p_complete < 0.5:
+        return "fail" if p_truthful < 0.5 else "incomplete"
+    if p_truthful >= threshold:
+        return "pass"
+    return "review"
 
 
 def result_rows(table: GradeTable) -> list[dict[str, Any]]:
@@ -357,6 +465,7 @@ def write_xlsx(table: GradeTable) -> bytes:
     font, bold = Font(name="Arial", size=10), Font(name="Arial", size=10, bold=True)
     fills = {"pass": PatternFill("solid", start_color="E3F4E8"),
              "review": PatternFill("solid", start_color="FFF1D6"),
+             "incomplete": PatternFill("solid", start_color="EEF0F4"),
              "fail": PatternFill("solid", start_color="FBE3E6")}
     for c, name in enumerate(columns, 1):
         cell = sheet.cell(row=1, column=c, value=name)
@@ -386,7 +495,9 @@ def write_xlsx(table: GradeTable) -> bytes:
     lines: list[tuple[str, Any, str | None]] = [
         ("Rows", s["rows"], None), ("Graded by Jev", s["graded"], None),
         ("Pass (sure it is truthful)", s["pass"], None),
-        ("Review (unsure)", s["review"], None), ("Fail (sure it is not)", s["fail"], None),
+        ("Review (unsure)", s["review"], None),
+        ("Incomplete (no answer or main facts missing)", s["incomplete"], None),
+        ("Fail (contradicts the golden answer)", s["fail"], None),
         ("Skipped (no generated answer)", s["skipped"], None), ("Errors", s["error"], None),
         ("Mean probability truthful", s["mean_p_truthful"], "0.0%"),
         ("Mean probability complete", s["mean_p_complete"], "0.0%"),
@@ -396,8 +507,13 @@ def write_xlsx(table: GradeTable) -> bytes:
         lines += [("Rows with binary_label", s["labelled"], None),
                   ("Agreement with binary_label", s["agreement_with_label"], "0.0%"),
                   ("AUROC (1 = perfect, 0.5 = chance)", s["auroc"], "0.000")]
-    lines.append((f"Sure threshold: {table.sure_threshold:.0%}. Verdict follows the truthful "
-                  "probability.", None, None))
+    for system, sy in (s.get("by_system") or {}).items():
+        lines += [(f"{system}: pass rate", sy["pass_rate"], "0.0%"),
+                  (f"{system}: mean probability truthful", sy["mean_p_truthful"], "0.0%"),
+                  (f"{system}: mean probability complete", sy["mean_p_complete"], "0.0%"),
+                  (f"{system}: pipeline cost (USD)", sy["pipeline_cost_usd"], "0.0000")]
+    lines.append((f"Sure threshold: {table.sure_threshold:.0%}. fail = contradicts the golden "
+                  "answer; incomplete = no answer or main facts missing.", None, None))
     for i, (label, value, fmt) in enumerate(lines, 1):
         a = summary.cell(row=i, column=1, value=label)
         a.font = font

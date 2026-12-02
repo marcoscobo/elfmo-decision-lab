@@ -137,3 +137,54 @@ def test_server_streams_rows_then_a_summary(monkeypatch: pytest.MonkeyPatch) -> 
         assert client.get("/api/evaluate/nope/download").status_code == 404
         bad = client.post("/api/evaluate", data={"stream": "true"})
         assert bad.status_code == 422
+
+
+def test_several_answer_columns_are_pipelines_with_cited_sources() -> None:
+    chunks = ("[Fixed large RAG | generation attempt 1 (N=64, accepted) | chunk BLD-aa11-p14-1 | "
+              "RY003_EN.pdf | page 14 | part 1]\\nXPS 50 mm\\n"
+              "[Adaptive RAG | sufficiency check 1 (N=2) | chunk BLD-aa11-p13-1 | RY003_EN.pdf | "
+              "page 13 | part 1]\\ntext")
+    import csv as _csv
+    buffer = io.StringIO()
+    writer = _csv.writer(buffer)
+    writer.writerow(["question", "large_rag_outcome", "large_rag_answer",
+                     "large_rag_total_recorded_cost_usd", "adaptive_rag_outcome",
+                     "adaptive_rag_answer", "adaptive_rag_total_recorded_cost_usd", "chunks_used"])
+    writer.writerow(["What is layer 3 of US1?", "answer", "120 mm insulation [BLD-aa11-p14-1]",
+                     "0.05", "no_evidence", "No answer was generated.", "0.004", chunks])
+    table = merge_tables(GOLDEN, "golden.csv", buffer.getvalue().encode(), "report.csv")
+    first = [r for r in table.rows if r["question"] == "What is layer 3 of US1?"]
+    assert [r["system"] for r in first] == ["large_rag", "adaptive_rag"]
+    assert first[0]["sources"] == "RY003_EN.pdf p.14" and first[1]["sources"] == ""
+    assert first[0]["outcome"] == "answer" and first[1]["pipeline_cost"] == pytest.approx(0.004)
+    assert table.match["systems"] == ["large_rag", "adaptive_rag"]
+    assert "system" in table.columns
+
+
+async def test_summary_per_pipeline() -> None:
+    import csv as _csv
+    buffer = io.StringIO()
+    writer = _csv.writer(buffer)
+    writer.writerow(["question", "a_answer", "a_total_recorded_cost_usd", "b_answer",
+                     "b_total_recorded_cost_usd"])
+    writer.writerow(["What is layer 3 of US1?", "120 mm insulation", "0.5", "WRONG", "0.1"])
+    table = merge_tables(GOLDEN, "golden.csv", buffer.getvalue().encode(), "report.csv")
+    s = (await grade_table(table, jev(complete=0.9))).summary()
+    assert s["by_system"]["a"]["pass"] == 1 and s["by_system"]["b"]["fail"] == 1
+    assert s["by_system"]["a"]["pipeline_cost_usd"] == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize(("truthful", "complete", "verdict"), [
+    (0.95, 0.9, "pass"), (0.95, 0.1, "incomplete"), (0.3, 0.1, "fail"), (0.05, 0.9, "fail"),
+    (0.7, 0.8, "review"), (0.95, None, "pass"),
+])
+def test_verdict_rule(truthful: float, complete: float | None, verdict: str) -> None:
+    from jevkit.grade import verdict_for
+
+    assert verdict_for(truthful, complete, 0.9) == verdict
+
+
+def test_large_cells_are_read() -> None:
+    big = "x" * 300_000
+    data = f'question,answer,generated_answer\nQ?,a,"{big}"\n'.encode()
+    assert len(read_table(data, "big.csv").rows[0]["generated_answer"]) == 300_000

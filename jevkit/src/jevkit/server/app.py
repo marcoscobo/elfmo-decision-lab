@@ -371,7 +371,10 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
         return {"row": index + 1, "question": str(row.get(m["question"] or "", "") or ""),
                 "golden": str(row.get(m["golden"] or "", "") or ""),
                 "generated": str(row.get(m["generated"] or "", "") or ""),
-                "sources": str(row.get("sources", "") or "")}
+                "sources": str(row.get("sources", "") or ""),
+                "system": str(row.get("system", "") or ""),
+                "outcome": str(row.get("outcome", "") or ""),
+                "pipeline_cost": row.get("pipeline_cost")}
 
     async def _read_upload(upload: UploadFile) -> bytes:
         data = await upload.read(max_grade_bytes + 1)
