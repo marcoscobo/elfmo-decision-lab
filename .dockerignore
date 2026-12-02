@@ -1,9 +1,19 @@
-node_modules
-.next
-.git
-.env*
-coverage
-*.tsbuildinfo
-README.md
-tests
-.DS_Store
+# Only application sources enter the build context, even when datasets live
+# inside this checkout under a custom folder name.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!next-env.d.ts
+!next.config.ts
+!src/
+!src/**/
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css
+!src/**/*.svg
+!scripts/
+!scripts/build_rag.py
+!scripts/start-container.sh
+!data/
+!data/README.md

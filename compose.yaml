@@ -12,4 +12,15 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      - /tmp:size=32m
+      - /tmp:size=256m
+    volumes:
+      - type: bind
+        source: ${DATASETS_PATH:?Set DATASETS_PATH to your consortium datasets folder in .env or your shell}
+        target: /datasets
+        read_only: true
+        bind:
+          create_host_path: false
+      - rag-index:/app/data
+
+volumes:
+  rag-index:

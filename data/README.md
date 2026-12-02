@@ -1,11 +1,13 @@
-# Private corpus
+# Private generated index
 
-Document content and corpus metadata are intentionally excluded from the public repository.
+Dataset content and corpus metadata are excluded from Git and the Docker build context.
 
-Supply the authorised `rag-index.json.gz` here to enable search, or build an index from your own PDFs:
+For normal use, set `DATASETS_PATH` in `.env` and run `docker compose up --build -d`. The container builds its own index in the private `rag-index` Docker volume before starting the app. It reuses that index while the source inventory and builder match.
+
+For development without Docker:
 
 ```sh
-python3 scripts/build_rag.py /path/to/authorised-pdfs --output data
+python3 scripts/build_rag.py /absolute/path/to/consortium-datasets --output data --ensure
 ```
 
-The hosted installation receives only `rag-index.enc`, encrypted with AES-256-GCM, with its key held in a server-only Vercel Secret. Vercel Authentication also protects the app. Do not upload corpus files to the public repository.
+This produces `rag-index.json.gz` and `corpus-manifest.json` locally. Never publish them to the public repository. The protected hosted installation receives only `rag-index.enc`, encrypted with AES-256-GCM; its key is held in a server-only Vercel Secret. See the root README for deployment and access requirements.

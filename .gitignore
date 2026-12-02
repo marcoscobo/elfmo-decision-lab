@@ -10,6 +10,8 @@ coverage/
 __pycache__/
 *.pyc
 *.pdf
+*.bdf
+*.f06
 datasets/
 # Private corpus: deploy separately to the protected Vercel project.
 data/*

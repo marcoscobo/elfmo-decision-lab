@@ -1,0 +1,49 @@
+name: Verify
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+      - run: python3 tests/indexer.test.py
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Verify container startup from a dataset path
+        env:
+          DATASETS_PATH: ${{ runner.temp }}/decision-lab-docs
+        run: |
+          mkdir -p "$RUNNER_TEMP/decision-lab-docs"
+          cat > "$RUNNER_TEMP/decision-lab-docs/README.md" <<'DOC'
+          # Synthetic verification corpus
+          The Falcon demonstration unit uses a green status light when ready.
+          Its maintenance interval is 500 hours. This is synthetic test data.
+          DOC
+          docker compose up --build -d
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:3000/api/corpus > /tmp/decision-lab-corpus.json; then
+              node -e "const m=require('/tmp/decision-lab-corpus.json'); if(m.documentCount!==1 || m.textDocumentCount!==1 || m.passageCount<1) process.exit(1)"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Stop verification container
+        if: always()
+        env:
+          DATASETS_PATH: ${{ runner.temp }}/decision-lab-docs
+        run: docker compose down --volumes

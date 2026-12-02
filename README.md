@@ -1,92 +1,140 @@
 # ELFMo Decision Lab
 
-Compare **large RAG** with **adaptive RAG controlled by a Jev-style decision model**. Ask one question: the app retrieves evidence, expands the context until it is sufficient or a limit is reached, and compares answer-model context and total API cost.
+Compare **large RAG** with **adaptive RAG controlled by a Jev-style decision model**. Both methods search the same documents. The adaptive method starts with a small context, checks whether it contains enough evidence, generates a candidate answer, and checks its grounding, completeness and usefulness. A rejected candidate restarts the loop at a larger N.
 
-The interface is in English. Live calls use **OpenAI Decisions with GPT-6 Luna** for sufficiency checks and **OpenAI Responses** for answers. This implements the Jev pattern; it does not call TypeSafe Jev.
+The app, diagrams and reports are in English. Live calls use **OpenAI Decisions / GPT-6 Luna** for decisions and **OpenAI Responses** for answers. This implements the Jev pattern; it does not call TypeSafe Jev.
 
-## Links
+- [Source code](https://github.com/marcoscobo/elfmo-decision-lab)
+- [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
+- [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
-- **Hosted app:** [elfmo-decision-lab.vercel.app](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required.
-- **Source code:** [marcoscobo/elfmo-decision-lab](https://github.com/marcoscobo/elfmo-decision-lab).
-- **Project hub:** [ELFMoHub](https://github.com/ELFMo/ELFMoHub).
+## Start with your consortium datasets
 
-## Try the hosted app
-
-1. Open the hosted app and sign in to Vercel with an account that has access to the project. Having the link alone does not grant access.
-2. Use **Retrieval preview** to inspect the real indexed passages without an OpenAI key or model charges.
-3. For real model measurements, open **OpenAI connection**, enter your API key for this tab, then choose **Live comparison**. Run one question or **Run 9-question suite**.
-4. Review both answers, the expansion steps, context usage and total costs, then export the results as JSON.
-
-The deployed runtime is based on [commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). Documentation-only updates do not redeploy the app.
-
-## Source and document access
-
-The current deployment receives only an **encrypted document index**. PDFs, plaintext and encrypted index files, the corpus manifest, credentials and build output are excluded from Git. The index is supplied separately to the protected Vercel deployment, and its decryption key is held in a server-only Vercel Secret. Access to the hosted app requires Vercel Authentication. Public code updates do not automatically upload the corpus.
-
-Deployment Authentication protects the running app and its routes. Standalone files uploaded to storage or a CDN require their own protection; they must not be assumed protected by the app settings.
-
-A fresh clone contains the application and comparison tests. To query documents, supply an authorised index or build one from your own PDFs. Missing corpus files return a visible unavailable-index message; the app does not fabricate search results.
-
-## Run locally
-
-Requires Node.js 22, or Docker. With an authorised index at `data/rag-index.json.gz`:
+Requires Docker Desktop (or Docker Engine with Compose v2). No host Python, Node.js, database, embedding service or prebuilt index is needed.
 
 ```sh
-npm ci
-npm run dev
+git clone https://github.com/marcoscobo/elfmo-decision-lab.git
+cd elfmo-decision-lab
+DATASETS_PATH="/absolute/path/to/consortium-datasets" docker compose up --build -d
 ```
 
-Or:
+Open [localhost:3000](http://localhost:3000) when indexing finishes. Follow startup progress with `docker compose logs -f`. Initial indexing may take several minutes. It runs locally and makes **no AI calls**.
+
+To save the path instead of setting it on each command:
 
 ```sh
+cp .env.example .env
+# Set DATASETS_PATH in .env to the absolute path of your datasets folder.
 docker compose up --build -d
 ```
 
-Open http://localhost:3000. The Docker image bundles the local index and does not need the original PDFs at runtime. Stop it with `docker compose down`.
+For Windows, use a Docker Desktop shared directory such as `C:/datasets/consortium`. Quote paths containing spaces in `.env`. Keep the datasets folder **outside this Git checkout**. The folder must already exist and be readable. You can point to the whole consortium folder or a smaller authorised subset.
 
-To build an index, install Poppler (`pdftotext` and `pdfinfo`) and run:
+At startup the container:
+
+1. Mounts that folder read-only at `/datasets`.
+2. Finds supported sources and excludes evaluation-only material.
+3. Builds the local index into the private `rag-index` Docker volume, or reuses it if the source inventory and builder configuration match.
+4. Starts the web app only after the index is ready.
+
+An OpenAI key is **not** required to start or preview retrieval. Enter a key in **OpenAI connection** for live comparisons; it needs access to Decisions and the selected answer model. The key stays in browser memory and is cleared by reloading. `Use key in this tab` makes no call; `Test access` makes two small billable calls with fictional test data.
 
 ```sh
-python3 scripts/build_rag.py /path/to/authorised-pdfs --output data
+# Stop the app; preserve the generated index.
+docker compose down
+# After adding/changing datasets or changing DATASETS_PATH, recheck/rebuild at startup.
+docker compose up --build -d
+# Optional: delete this project's generated index and force a fresh build next time.
+docker compose down --volumes
 ```
 
-Indexing is local and makes no AI calls. Physical PDF pages are split into passages of at most 2,200 characters with 360-character overlap. The immutable BM25 index includes passage text and filename terms. No embedding or search API is required. Citations retain filename, PDF page and passage ID; printed page numbers may differ.
+If you supplied the path only in your shell, prefix subsequent Compose commands with the same `DATASETS_PATH=...` assignment. Using `.env` avoids repeating it. The external datasets folder stays outside Git. `.env`, keys, generated indexes, PDFs and solver files are ignored. Markdown/JSON datasets placed under an arbitrary folder inside the checkout are not automatically ignored; use the external path shown above. The Docker build context excludes datasets and indexes; document content is **not baked into the image**. The app binds to `127.0.0.1:3000`, runs as a non-root user and has a read-only filesystem apart from its index volume and temporary directory.
 
-The private installation was prepared with **88 PDFs, 19,873 pages and 24,774 passages**. Its nine example questions include eight answerable cases and one unsupported control. One example combines evidence from two manuals. Expected source pages are shown for review and retrieval testing; expected answers or page labels are never supplied to models. If you replace the corpus, adapt the examples and integration assertions to your documents.
+## What gets indexed
 
-## Comparison protocol
+Supported formats: **PDF, Markdown (`.md`), JSON, Nastran model decks (`.bdf`) and solver output (`.f06`)**. Files can be nested under the supplied folder. Symlinks are not followed. Image-only PDFs need OCR before indexing; this app does not perform OCR.
 
-Both paths share the question, ranked passage pool, index revision, maximum N, context-token budget, answer model, instructions and output limit. They generate independent answers. **N counts passages, not documents.**
+For the Siemens X1 benchmark, the permitted material is the README, aircraft description, baseline decks/results and case decks/results/analysis summaries. **Answer keys, golden results, evaluator folders and tools are excluded**, including when nested. Do not copy evaluation labels into an otherwise permitted source file. Example source references are for review/retrieval tests and are never injected into the model prompt.
 
-| Path | Retrieval and generation |
+The prepared consortium corpus contains **170 files: 88 PDFs and 82 Siemens text sources**, with **19,873 PDF pages**. Exact deduplication reduces 175,346 source chunks to **39,682 indexed passages**, preserving every original text-source location. These counts describe the local prepared corpus; a different dataset folder will produce its own counts and revision. The public repository contains no documents or index.
+
+The included suite has **13 questions**: eight manual/building questions, four Siemens questions and one unsupported control. Examples are filtered to sources present in your index. Siemens examples cover units/axes, flutter scope, baseline mass/CG/modes, and checking an engineer summary against the solver's CYCLES/RADIANS columns.
+
+## How retrieval works
+
+The index is one compressed JSON file, `data/rag-index.json.gz`, plus a manifest. It contains passage text, source locations, document lengths and an inverted term index. Search runs locally with **BM25**, with no embedding or search API charges.
+
+- PDFs: physical pages split into passages capped at 2,200 characters, with 360-character overlap. Citations keep filename, PDF page and passage ID; printed page numbers may differ.
+- Text sources: content-defined boundaries of 8–32 lines, capped at 2,200 characters, with three lines of overlap. Fixed-width solver columns and indentation are preserved. Long lines are split while retaining their actual source line number.
+- Identical text within the same format shares one passage body. All original source paths and inclusive line spans are retained in `sources`.
+- A query naming `case_18`, for example, selects the matching provenance alias and excludes passages belonging only to other numbered cases. The evidence still includes general/baseline sources when relevant. Both comparison paths receive exactly the same resulting ranking.
+- Query/document terms are Unicode-folded, with English/Spanish stopwords removed. Filename terms also contribute. The ranking is capped by maximum N and the shared token budget.
+
+BM25 can miss paraphrases or text absent from extraction. A larger N cannot retrieve information that is missing from the index. This app produces research answers; it does not operate equipment.
+
+## Comparison protocol: adaptive-rag-v3
+
+**N counts ranked passages, not documents.** Both paths share the query, index revision, ranked pool, maximum N, context-token budget, answer model, generation instructions and output limit. They generate independent answers and never share a candidate answer.
+
+```mermaid
+flowchart TD
+  Q[Question] --> R[Shared local BM25 ranking]
+  R --> A[Large RAG: up to maximum N]
+  A --> AG[Generate once]
+  AG --> AR[Record answer and usage]
+  R --> N[Adaptive: start at small N]
+  N --> E{Evidence sufficient and relevant?}
+  E -->|Yes| G[Generate candidate answer]
+  G --> V{Grounded, complete, useful and valid citations?}
+  V -->|Yes| P[Publish answer]
+  E -->|No| L{Larger N available?}
+  V -->|No| L
+  L -->|Yes| D[Double N, capped at final limit]
+  D --> E
+  L -->|No| X[Abstain; retain rejected attempts]
+```
+
+Defaults: **N=2 → 4 → 8 → 16 → 32 → 64**, 32,000 estimated context tokens, 80% threshold and GPT-6 Sol answers. Settings allow maximum N=128, up to 60,000 context tokens and GPT-6 Luna answers.
+
+Both sufficiency/relevance probabilities must meet the threshold before generation. The same threshold applies independently to grounding, completeness and usefulness after generation. Citation IDs must exist in the exact generation context and match the answer's inline citations. Low scores, an abstention or invalid citations restart the evidence gate at a **strictly larger N**. No candidate rejected at the final limit is published as an approved answer.
+
+The loop stops at maximum N, the context budget or the end of ranked results. No matches means no model calls. Provider errors/refusals stop that path without approving an answer; the other path and completed ledgers are preserved. A comparison has a 250-second app deadline inside a 300-second Vercel function limit. Transport calls are not automatically retried. Cancellation cannot undo calls already received by the provider, so some usage may remain unreported.
+
+## Run and download a report
+
+1. Use **Retrieval preview** to inspect actual ranked passages and possible expansion steps without API calls. Preview cost estimates exclude answer verification, output and possible repeated generations; they are not measured savings.
+2. Enter your OpenAI key and choose **Live comparison**.
+3. Run one question or the available question suite. Suite questions run sequentially with the current settings.
+4. Review the two answers, evidence gates and every answer attempt. Expand the passage drawers to see the text sent to each call.
+5. In **Test results**, choose **Download suite HTML**. You can also download the whole session as HTML or JSON, or one comparison as HTML.
+
+The standalone HTML report works offline and needs no external scripts, fonts or services. It includes:
+
+- Suite identity, status, question count, timestamps, protocol, models, thresholds, limits and corpus revision.
+- Every question and both methods' published answer or abstention/error.
+- All evidence gates, candidate answers, rejected attempts and grounding/completeness/usefulness scores.
+- The exact chunk sets used at each stage, with full content, IDs, filenames, PDF pages or text lines and retained provenance aliases.
+- Input/output/cache token ledgers, generation/evidence/verification costs, cumulative generator context and final published context.
+- Per-question and aggregate comparisons, human reviews and incomplete-usage caveats.
+
+A cancelled or failed suite can export the comparisons already received and is explicitly marked partial. An in-flight request whose response never arrives cannot be reconstructed by the browser. Results and the last suite stay in tab memory; download before reloading. Reports contain dataset text, so treat them with the same access restrictions as the source documents. **API keys are never included in exports.**
+
+## Measuring the full cost
+
+| Measurement | Definition |
 |---|---|
-| Large RAG | Generate once with all retrieved passages up to maximum N or the shared token budget. |
-| Adaptive RAG + decisions | Start with N=2. Check sufficiency and relevance with Decisions. If both scores meet the threshold, generate with that context. Otherwise double N: 2 → 4 → 8 → 16 → 32 → 64. |
+| Cumulative generator RAG context | Local `o200k_base` estimate summed across **every** generation attempt, including rejected candidates. |
+| Final context | Only the context supporting a published answer; zero for an abstention. |
+| Provider usage | API-reported input/output/cache tokens, including question, instructions and request overhead. |
+| Large path cost | One answer generation; zero decision calls. |
+| Adaptive path cost | Every evidence gate + every candidate generation + every answer-verification call. |
+| A/B run cost | Sum of both paths. |
 
-Adaptive retrieval stops at sufficient evidence, maximum N, the token budget or the end of ranked results. If the last context is insufficient, it returns no adaptive answer. No matches means no model calls. Provider errors never approve evidence; usage is marked incomplete when it cannot be fully reported.
+Context and cost reduction percentages require both paths to publish an answer and both usage ledgers to be complete. Negative reduction means the adaptive method used more context or cost more. Session cost totals include fully reported abstentions and label them separately; mixed settings remain visible and are not a controlled benchmark. Model approval is an estimate, not proof of factual correctness: inspect evidence before claiming equivalent answer quality.
 
-Defaults: N=2 to 64, 32,000 estimated context tokens, 80% threshold, GPT-6 Sol answers. Settings allow up to N=128 and 60,000 context tokens, or GPT-6 Luna for both answers. Each comparison has a 250-second app deadline within a 300-second Vercel function limit, with no automatic retries.
+Prompt caching is disabled using explicit mode without breakpoints so one branch does not subsidise the other. Any reported cache usage is priced separately. Costs are Standard USD list-rate estimates, not an invoice, and exclude hosting/indexing resources.
 
-## Use the app
-
-1. **Retrieval preview:** real local document search without a key. Inspect passages and possible expansion steps with input-cost estimates. It does not simulate model decisions, answers, stopping points, latency or observed savings.
-2. **OpenAI connection:** enter your key. `Use key in this tab` makes no call. `Test access` makes two small billable calls with a fictional connection-test passage.
-3. **Live comparison:** run a question or `Run 9-question suite`. The suite runs questions sequentially with the current settings; each A/B comparison runs its paths independently.
-4. Review answers and cited passages, inspect context and the cost ledger, rate answer quality and export JSON.
-
-## Measurements
-
-- **RAG context tokens:** local `o200k_base` estimates, including passage headers and separators.
-- **Inference usage:** input/output tokens reported by the provider, including question, instructions and request overhead. These drive costs.
-- **Large path cost:** one answer generation.
-- **Adaptive path cost:** every decision check, including repeated context, plus final generation if called.
-- **A/B run cost:** sum of both paths.
-
-Context reduction is shown only when both answer models were called. A cheaper abstention does not establish equivalent answer quality. Cost reduction may be negative. Incomplete runs are excluded from session cost totals. Mixed settings or models make session aggregates descriptive, not a controlled benchmark.
-
-Prompt caching is disabled using explicit mode without breakpoints so one branch does not subsidise the other. Any reported cache reads/writes are priced separately. Costs are Standard USD list-rate estimates, not an invoice, and exclude hosting resources. Preview estimates exclude output and some request overhead.
-
-Pricing snapshot verified on **2026-12-01**, per million tokens:
+Pricing snapshot dated **2026-12-01**, USD per million tokens:
 
 | Service | Input | Output | Cache read | Cache write |
 |---|---:|---:|---:|---:|
@@ -94,34 +142,42 @@ Pricing snapshot verified on **2026-12-01**, per million tokens:
 | GPT-6 Luna Responses | $0.10 | $0.50 | $0.01 | $0.125 |
 | GPT-6 Luna Decisions | $0.10 | Not billed | $0.01 | $0.125 |
 
-Sources: [OpenAI Pricing](https://developers.openai.com/api/docs/pricing), [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability).
+Sources: [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability).
 
-The code checks that citation IDs exist in the selected context. It does not prove that every claim is supported. Review correctness and completeness before claiming useful savings. BM25 can miss paraphrases or scanned PDF text; increasing N cannot recover information missing from the index. The app does not operate equipment.
+## Develop without Docker
 
-## Keys and results
+Requires Node.js 22, Python 3.10+ and Poppler (`pdftotext`, `pdfinfo`). On macOS, install Poppler with `brew install poppler`; on Debian/Ubuntu, install `poppler-utils`.
 
-Your API key stays in browser memory and is sent to the app server for OpenAI requests. It is not stored in cookies, browser storage, files, logs or exports. Reloading or removing it clears it. Live questions and retrieved passages are sent to OpenAI; Responses uses `store: false`, and provider data policies still apply.
+```sh
+npm ci
+python3 scripts/build_rag.py /absolute/path/to/consortium-datasets --output data --ensure
+npm run dev
+```
 
-Results stay in this tab. JSON exports contain questions, evidence, settings, usage, costs and human reviews, never the key. Treat exports as document content. Cancelling cannot undo provider calls already received, and usage may be incomplete.
+To force a rebuild, omit `--ensure`. The freshness check uses permitted source paths, sizes, modification times and the builder implementation/configuration; a stored size and SHA-256 also detect index corruption and trigger a rebuild. Documents are hashed into the corpus revision when building. Restart the app after rebuilding because each server process caches its loaded index. Source PDFs/text never need to be copied into this repository.
 
-## Vercel deployment
+## Protected Vercel deployment
 
-Next.js 16 App Router, Node.js 22 and standalone Docker output. The same source runs natively on Vercel; no container service or vector database is needed. The index is included in file tracing for `/api/compare` and `/api/corpus`.
+The same Next.js source runs natively on Vercel; Docker is for reproducible local startup. A Git-only deployment cannot retrieve private documents because the public repository has no corpus. The hosted installation is managed separately from source publication; check deployment metadata for its source commit/corpus revision.
 
-Deployment requires a Vercel project with **Vercel Authentication enabled before the private index is uploaded**. Only deploy the corpus to that protected project. Run `npm run corpus:encrypt -- /secure/path/outside-the-repository/corpus-key` to create `data/rag-index.enc` using AES-256-GCM. Keep the key file outside the repository and deployment. Set its value as the server-only Vercel Secret `RAG_INDEX_KEY`, scoped to the deployment environment. Upload only the encrypted corpus file; do not upload `rag-index.json.gz`. On Vercel the server requires encryption and does not fall back to plaintext. The index remains outside Git. Source commit and corpus revision are recorded independently in deployment metadata. Automatic Git-only deployment is intentionally not configured: the public repository has no corpus.
+1. Build the private index locally from the authorised dataset path.
+2. Enable **Vercel Authentication for all deployments** on the target project before supplying any corpus.
+3. Run `npm run corpus:encrypt -- /secure/path/outside-the-repository/corpus-key`. This creates `data/rag-index.enc` using AES-256-GCM and, if needed, a new key file outside the repository. Keep that key private.
+4. Set the key's value as the server-only Vercel Secret `RAG_INDEX_KEY`, scoped to the target environment.
+5. Deploy source and **only the encrypted index**, with the matching secret. Exclude plaintext indexes, manifests, PDFs, source text and key files from the upload. The index is included in file tracing for `/api/compare` and `/api/corpus`.
+6. Confirm anonymous access to the app and data routes is blocked before sharing the URL. Record the source commit and corpus revision separately.
 
-The Docker container uses a non-root user and a read-only filesystem, with port bound to `127.0.0.1:3000` by Compose. The index is immutable at runtime.
+On Vercel the server requires encryption and does not fall back to plaintext. The app has no raw-index download route. Standalone CDN/storage uploads have their own access policy; deployment authentication does not protect them automatically. Live calls send selected question/evidence to OpenAI, with Responses storage disabled; provider data policies still apply.
 
 ## Verification
 
 ```sh
 npm test
+python3 tests/indexer.test.py
 npm run typecheck
 npm run build
 ```
 
-Sixteen comparison/provider tests run without private documents or paid API calls. Two corpus integration tests run when the private index is present; otherwise they are explicitly skipped. All 18 comparison and retrieval tests passed against the prepared private corpus. Additional encryption tests cover round-tripping, wrong keys and tampering.
+GitHub Actions runs these checks and verifies Docker startup using synthetic documents. Tests run without a paid OpenAI key. They cover increasing-N retries after answer rejection, grounding/citation checks, independent branches, cumulative context and costs, provider failures/refusals/malformed output, source provenance, HTML escaping and offline report content, indexing exclusions/deduplication/line spans and freshness. Private-corpus integration tests run when an index is present; absent corpus files are explicitly skipped. Those tests use only examples whose sources exist in the selected corpus.
 
-Coverage includes expansion and stop conditions, budgets, exhaustion, independent contexts and generations, cumulative decision costs, negative savings, abstention, missing citations, failures/refusals, provider contracts using a substituted transport, and source-page retrieval for every answerable example.
-
-A real benchmark of sufficiency, answer quality and savings requires the user's API key in the app. No provider measurement is presented without running real calls.
+For the full Docker path, start with an empty index volume, supply `DATASETS_PATH`, inspect the startup logs, preview retrieval, then recreate the container to verify index reuse. A real benchmark of answer quality and savings requires entering your key in the app; substituted provider tests are not presented as live model measurements.
