@@ -51,6 +51,20 @@ Opens `http://localhost:8765`. Load authorized local material, choose Yes / No, 
 Locate, and ask. Results show the decision, confidence, evidence, attempts and measured usage.
 The default review threshold is 0.9 and can be configured; validate it on your own domain.
 
+### Grading pipeline answers (golden dataset)
+
+In the web app, switch to **Grade answers**. Load the golden dataset (columns `question`,
+`answer`) once, then drop the pipeline's outputs (CSV or Excel with `question`, `answer`,
+`sources`). Jev pairs each output with its golden answer (by a `question_id` column if both
+files have one, else by question text) and grades it live: the probability that the answer is
+truthful (nothing contradicts the golden answer) and complete, and a verdict (pass, review,
+fail). Download the result as Excel or CSV. One file with `question`, `answer` and
+`generated_answer` columns works too. From the command line:
+
+```bash
+.venv/bin/jevkit grade pipeline_outputs.csv --golden golden_dataset.xlsx --out graded.xlsx
+```
+
 ### Command line
 
 Replace the sample paths below with your own files. The questions are fictional examples.

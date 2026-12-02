@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import shutil
 import time
@@ -41,7 +42,7 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import URL, Headers
@@ -56,7 +57,7 @@ from ..collection import Collection, CollectionRegistry
 from ..config import Settings
 from ..documents import Limits
 from ..engine import AskOptions, Engine, Mode, Scope
-from ..errors import DocumentError, JevkitError
+from ..errors import DocumentError, JevkitError, NotFoundError
 from ..questions import Question
 
 log = logging.getLogger("jevkit.server")
@@ -346,6 +347,126 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
         verdict = await Judge(app.state.client, app.state.engine).grade_answer(
             body.question, body.answer, reference=body.reference, context=body.context)
         return verdict.model_dump(mode="json")
+
+    # -- grading generated answers against golden answers --------------------------------
+    from collections import OrderedDict
+    from uuid import uuid4
+
+    from ..grade import (
+        GradeResult,
+        GradeTable,
+        grade_table,
+        merge_tables,
+        read_table,
+        write_csv,
+        write_xlsx,
+    )
+
+    grades: OrderedDict[str, GradeTable] = OrderedDict()
+    max_grade_bytes = 20 * 2**20
+
+    def _row_view(table: GradeTable, index: int) -> dict[str, Any]:
+        m = table.mapping
+        row = table.rows[index]
+        return {"row": index + 1, "question": str(row.get(m["question"] or "", "") or ""),
+                "golden": str(row.get(m["golden"] or "", "") or ""),
+                "generated": str(row.get(m["generated"] or "", "") or ""),
+                "sources": str(row.get("sources", "") or ""),
+                "system": str(row.get("system", "") or ""),
+                "outcome": str(row.get("outcome", "") or ""),
+                "pipeline_cost": row.get("pipeline_cost")}
+
+    async def _read_upload(upload: UploadFile) -> bytes:
+        data = await upload.read(max_grade_bytes + 1)
+        if len(data) > max_grade_bytes:
+            raise DocumentError(f"{upload.filename or 'The spreadsheet'} is larger than 20 MB.")
+        return data
+
+    @app.post("/api/evaluate", response_model=None)
+    async def evaluate(file: UploadFile | None = File(None),
+                       golden: UploadFile | None = File(None),
+                       outputs: UploadFile | None = File(None),
+                       question_col: str | None = Form(None),
+                       golden_col: str | None = Form(None),
+                       generated_col: str | None = Form(None),
+                       stream: bool = Form(False)) -> dict[str, Any] | StreamingResponse:
+        """Grade generated answers against golden ones: one file with both, or a golden
+        dataset plus a pipeline's outputs (matched by question). With ``stream``, the
+        response is NDJSON: a "start" line, one "row" line per graded row as soon as Jev
+        answers, and a "done" line with the summary."""
+        if golden is not None and outputs is not None:
+            g_data, o_data = await _read_upload(golden), await _read_upload(outputs)
+            table = await asyncio.to_thread(merge_tables, g_data, golden.filename or "golden.csv",
+                                            o_data, outputs.filename or "outputs.csv")
+            name = outputs.filename or "outputs"
+        elif file is not None:
+            overrides = {"question": question_col or None, "golden": golden_col or None,
+                         "generated": generated_col or None}
+            table = await asyncio.to_thread(read_table, await _read_upload(file),
+                                            file.filename or "upload.csv", overrides)
+            name = file.filename or "answers"
+        else:
+            raise DocumentError("Send one spreadsheet with golden and generated answers, or a "
+                                "golden dataset and the pipeline's outputs.")
+        gid = uuid4().hex[:12]
+
+        def remember() -> None:
+            grades[gid] = table
+            while len(grades) > 8:
+                grades.popitem(last=False)
+
+        if not stream:
+            await grade_table(table, app.state.client)
+            remember()
+            by_row = {r.row: r for r in table.results}
+            return {"id": gid, "filename": name, "mapping": table.mapping,
+                    "summary": table.summary(),
+                    "rows": [{**_row_view(table, i), **by_row[i].model_dump(exclude={"row"})}
+                             for i in range(len(table.rows))]}
+
+        queue: asyncio.Queue[GradeResult | None] = asyncio.Queue()
+
+        async def work() -> None:
+            try:
+                await grade_table(table, app.state.client, on_result=queue.put_nowait)
+                remember()
+            finally:
+                queue.put_nowait(None)
+
+        async def lines() -> Any:
+            yield json.dumps({"type": "start", "id": gid, "filename": name,
+                              "total": len(table.rows), "mapping": table.mapping,
+                              "match": table.match,
+                              "rows": [_row_view(table, i) for i in range(len(table.rows))]},
+                             ensure_ascii=False) + "\n"
+            task = asyncio.create_task(work())
+            while (result := await queue.get()) is not None:
+                yield json.dumps({"type": "row", **_row_view(table, result.row),
+                                  **result.model_dump(exclude={"row"})},
+                                 ensure_ascii=False) + "\n"
+            try:
+                await task
+            except JevkitError as exc:
+                yield json.dumps({"type": "error", "message": exc.message}) + "\n"
+                return
+            yield json.dumps({"type": "done", "id": gid, "summary": table.summary()},
+                             ensure_ascii=False) + "\n"
+
+        return StreamingResponse(lines(), media_type="application/x-ndjson",
+                                 headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/evaluate/{gid}/download")
+    async def evaluate_download(gid: str, format: str = "xlsx") -> Response:
+        table = grades.get(gid)
+        if table is None:
+            raise NotFoundError("That grading run is no longer in memory; grade the file again.")
+        if format == "csv":
+            return Response(write_csv(table), media_type="text/csv",
+                            headers={"Content-Disposition": 'attachment; filename="graded.csv"'})
+        data = await asyncio.to_thread(write_xlsx, table)
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument."
+                        "spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="graded.xlsx"'})
 
     # -- UI ------------------------------------------------------------------------
     @app.get("/", include_in_schema=False)
