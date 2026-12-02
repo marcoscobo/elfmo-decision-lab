@@ -221,6 +221,11 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
     if not oq or not systems:
         raise DocumentError(f"{Path(outputs_name).name}: needs a question column and an answer "
                             "column (e.g. question, answer, sources).")
+    if not any(str(row.get(col, "") or "").strip() for row in o_rows for col in systems.values()):
+        columns = ", ".join(systems.values())
+        raise DocumentError(f"{Path(outputs_name).name} has no model answers (its {columns} "
+                            "column is empty): it looks like a golden dataset. Put the "
+                            "pipeline's report with its answers in slot 2.")
     os_ = _pick(o_cols, OUTPUT_COLUMN_NAMES["sources"])
     chunks_col = _pick(o_cols, ("chunks_used", "chunks", "retrieved_chunks"))
     gid, oid = _pick(g_cols, ID_NAMES), _pick(o_cols, ID_NAMES)

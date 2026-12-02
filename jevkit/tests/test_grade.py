@@ -188,3 +188,11 @@ def test_large_cells_are_read() -> None:
     big = "x" * 300_000
     data = f'question,answer,generated_answer\nQ?,a,"{big}"\n'.encode()
     assert len(read_table(data, "big.csv").rows[0]["generated_answer"]) == 300_000
+
+
+def test_a_golden_file_in_the_outputs_slot_is_refused() -> None:
+    from jevkit.errors import DocumentError
+
+    golden_like = b"question,answer,generated_answer,binary_label\nWhat is layer 3 of US1?,x,,\n"
+    with pytest.raises(DocumentError, match="no model answers"):
+        merge_tables(GOLDEN, "golden.csv", golden_like, "golden_dataset_granlund.csv")

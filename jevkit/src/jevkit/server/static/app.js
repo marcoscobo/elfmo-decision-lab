@@ -1086,7 +1086,7 @@
   function updateSlots() {
     const name = (file, fallback) => (file ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB` : fallback);
     evalEl.goldenName.textContent = name(evalFiles.golden, "Columns question and answer · .xlsx or .csv");
-    evalEl.outputsName.textContent = name(evalFiles.outputs, "Columns question, answer and sources · grading starts when dropped");
+    evalEl.outputsName.textContent = name(evalFiles.outputs, "The RAG pipeline's report with its answers (question, answer, sources) · grading starts when dropped");
     evalEl.goldenDrop.classList.toggle("is-loaded", !!evalFiles.golden);
     evalEl.outputsDrop.classList.toggle("is-loaded", !!evalFiles.outputs);
     evalEl.run.disabled = evalRunning || !(evalFiles.golden && evalFiles.outputs);
