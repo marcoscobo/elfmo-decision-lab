@@ -6,12 +6,13 @@
 !tsconfig.json
 !next-env.d.ts
 !next.config.ts
-!src/
-!src/**/
+!src
+!src/**
+src/**/*.*
 !src/**/*.ts
 !src/**/*.tsx
 !src/**/*.css
 !src/**/*.svg
-!data/
+!data
 !data/rag-index.enc
 !data/golden-datasets.enc
