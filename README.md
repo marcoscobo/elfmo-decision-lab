@@ -8,6 +8,8 @@ The app, diagrams and reports are in English. Live calls use **OpenAI Decisions 
 - [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
 - [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
+The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop and HTML reports in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
+
 ## Start with your consortium datasets
 
 Requires Docker Desktop (or Docker Engine with Compose v2). No host Python, Node.js, database, embedding service or prebuilt index is needed.
