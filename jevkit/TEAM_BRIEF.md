@@ -124,6 +124,23 @@ What this means:
 Cost of everything above: about $2.70 of OpenRouter credit (Jev's share, answering and grading:
 about $0.10).
 
+## Team 1 in the pipeline: Jev grades the pipeline's answers
+
+In our collaboration flow, Victor's golden dataset and Marco's simulation outputs (questions,
+answers, sources) both come to Team 1. The web app's **Grade answers** mode takes the two files
+and grades every pipeline answer against its golden answer live, so the RAG pipeline stays
+separate from the evaluation. Per answer: Jev's probability that it is truthful (nothing in it
+contradicts the golden answer) and complete (it gives the golden answer's main facts), a verdict
+(pass / review / fail) and a reason; downloadable as Excel or CSV. The golden dataset is in
+`datasets/golden/golden_dataset_granlund.xlsx` (59 questions, six drawing sets);
+`datasets/golden/sample_pipeline_outputs.csv` is a stand-in for Marco's file (Mistral Small
+answers) to rehearse the demo: 56 outputs graded in about 3 seconds for $0.0013.
+
+The idea behind it: run a smaller model that may process EU data (EU-hosted or local), and let
+Jev check its answers, so frontier models outside the EU are not needed. For a real deployment
+both the answering model and Jev must run where the data may go; in these tests both were
+reached through OpenRouter.
+
 ## How to run it
 
 ```bash

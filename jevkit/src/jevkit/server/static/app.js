@@ -954,8 +954,249 @@
   el.viewerClose.addEventListener("click", () => el.viewer.close());
   el.viewer.addEventListener("click", (e) => { if (e.target === el.viewer) el.viewer.close(); });
 
+  /* ---------------- grading pipeline answers against golden answers ---------------- */
+
+  const evalEl = {
+    mode: $("#app-mode"),
+    goldenDrop: $("#golden-drop"), goldenChoose: $("#golden-choose"), goldenInput: $("#golden-input"),
+    goldenName: $("#golden-name"),
+    outputsDrop: $("#outputs-drop"), outputsChoose: $("#outputs-choose"), outputsInput: $("#outputs-input"),
+    outputsName: $("#outputs-name"),
+    run: $("#eval-run"), choose: $("#eval-choose"), input: $("#eval-input"), hint: $("#eval-hint"),
+    error: $("#eval-error"), progress: $("#eval-progress"), progressBar: $("#eval-progress-bar"),
+    progressText: $("#eval-progress-text"),
+    results: $("#eval-results"), summary: $("#eval-summary"), filter: $("#eval-filter"),
+    rows: $("#eval-rows"), xlsx: $("#eval-xlsx"), csv: $("#eval-csv"),
+  };
+  const evalFiles = { golden: null, outputs: null, single: null };
+  let evalData = null;
+  let evalFilter = "all";
+  let evalRunning = false;
+  let evalRenderQueued = false;
+  const freshRows = new Set();
+
+  function setMode(mode) {
+    el.app.dataset.mode = mode;
+    storage.set("jevkit.mode", mode);
+  }
+  const selectMode = setupSegmented(evalEl.mode, (button) => setMode(button.dataset.mode));
+
+  function evalSummary() {
+    const rows = evalData?.rows || [];
+    const graded = rows.filter((r) => r.p_truthful != null);
+    const count = (v) => rows.filter((r) => r.verdict === v).length;
+    const mean = (key) => (graded.length ? graded.reduce((s, r) => s + (r[key] || 0), 0) / graded.length : null);
+    return { graded: graded.length, total: rows.length, pass: count("pass"), review: count("review"),
+      fail: count("fail"), skipped: count("skipped"), mean_t: mean("p_truthful"), mean_c: mean("p_complete") };
+  }
+
+  function renderEval() {
+    evalRenderQueued = false;
+    if (!evalData) return;
+    const s = evalSummary();
+    const final = evalData.summary;
+    const stat = (value, label, cls = "") => h("div", { class: `eval-stat ${cls}` }, h("b", { text: value }), h("span", { text: label }));
+    const stats = [
+      stat(String(s.pass), "pass: Jev is sure the answer is truthful", "pass"),
+      stat(String(s.review), "review: Jev is unsure", "review"),
+      stat(String(s.fail), "fail: Jev is sure it is not", "fail"),
+      stat(s.mean_t == null ? "–" : pct(s.mean_t), "average probability truthful"),
+      stat(s.mean_c == null ? "–" : pct(s.mean_c), "average probability complete"),
+    ];
+    const match = evalData.match;
+    if (match && Object.keys(match).length) {
+      stats.push(stat(`${match.matched_outputs}/${match.outputs}`, `outputs matched to a golden question (by ${match.matched_on})`));
+    }
+    if (final?.agreement_with_label != null) stats.push(stat(pct(final.agreement_with_label), `agrees with binary_label (${final.labelled} rows)`));
+    if (final) stats.push(stat(money(final.cost_usd || 0), `${plural(final.graded, "answer")} graded`));
+    evalEl.summary.replaceChildren(...stats);
+
+    const rows = evalData.rows.filter((r) => evalFilter === "all" || r.verdict === evalFilter);
+    const bar = (p) => p == null
+      ? h("span", { class: "muted", text: "–" })
+      : h("span", { class: "eval-bar" }, h("i", { style: `--p:${Math.round(p * 100)}%` }), pct(p));
+    evalEl.rows.replaceChildren(...rows.map((r) => h("tr", {
+      class: freshRows.has(r.row) ? "is-new" : "",
+      title: r.reason || "",
+      onclick: (e) => e.currentTarget.classList.toggle("open"),
+    },
+      h("td", { class: "num", text: String(r.row) }),
+      h("td", { class: "text" }, h("div", { class: "clamp", text: r.question })),
+      h("td", { class: "text" }, h("div", { class: "clamp", text: r.golden })),
+      h("td", { class: "text" },
+        h("div", { class: "clamp", text: (r.generated || "No answer for this question").replace(/\*\*|__/g, "") }),
+        r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null),
+      h("td", {}, bar(r.p_truthful)),
+      h("td", { class: "num", text: r.p_complete == null ? "–" : pct(r.p_complete) }),
+      h("td", {}, h("span", { class: `verdict-chip ${r.verdict}`, text: r.verdict === "pending" ? "grading…" : r.verdict })),
+    )));
+    if (!rows.length) {
+      evalEl.rows.replaceChildren(h("tr", {}, h("td", { colspan: "7", class: "muted", text: "No rows with this verdict." })));
+    }
+    freshRows.clear();
+    const done = s.graded + s.skipped + evalData.rows.filter((r) => r.verdict === "error").length;
+    evalEl.progressBar.style.width = `${s.total ? (done / s.total) * 100 : 0}%`;
+    evalEl.progressText.textContent = evalRunning
+      ? `Graded ${done} of ${s.total}`
+      : `Done: ${s.graded} graded${s.skipped ? `, ${s.skipped} without an answer` : ""}`;
+  }
+
+  function queueRender() {
+    if (evalRenderQueued) return;
+    evalRenderQueued = true;
+    requestAnimationFrame(renderEval);
+  }
+
+  function updateSlots() {
+    const name = (file, fallback) => (file ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB` : fallback);
+    evalEl.goldenName.textContent = name(evalFiles.golden, "Columns question and answer · .xlsx or .csv");
+    evalEl.outputsName.textContent = name(evalFiles.outputs, "Columns question, answer and sources · grading starts when dropped");
+    evalEl.goldenDrop.classList.toggle("is-loaded", !!evalFiles.golden);
+    evalEl.outputsDrop.classList.toggle("is-loaded", !!evalFiles.outputs);
+    evalEl.run.disabled = evalRunning || !(evalFiles.golden && evalFiles.outputs);
+    evalEl.run.textContent = evalData && !evalFiles.single ? "Grade again" : "Grade with Jev";
+  }
+
+  async function runGrading(form, label) {
+    if (evalRunning) return;
+    showError(evalEl.error, "");
+    evalRunning = true;
+    updateSlots();
+    evalEl.progress.hidden = false;
+    evalEl.progressBar.style.width = "0%";
+    evalEl.progressText.textContent = `Reading ${label}…`;
+    form.append("stream", "true");
+    try {
+      let response;
+      try {
+        response = await fetch("/api/evaluate", { method: "POST", body: form });
+      } catch {
+        throw new Error("Can’t reach the jevkit server. Is it still running?");
+      }
+      if (!response.ok) {
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error?.message || `The server answered ${response.status}.`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      const handle = (message) => {
+        if (message.type === "start") {
+          evalData = { id: message.id, filename: message.filename, match: message.match, summary: null,
+            rows: message.rows.map((r) => ({ ...r, verdict: "pending", p_truthful: null, p_complete: null })) };
+          evalEl.results.hidden = false;
+          queueRender();
+        } else if (message.type === "row") {
+          const index = message.row - 1;
+          evalData.rows[index] = { ...evalData.rows[index], ...message };
+          freshRows.add(message.row);
+          queueRender();
+        } else if (message.type === "done") {
+          evalData.summary = message.summary;
+          const base = (evalData.filename || "answers").replace(/\.[^.]+$/, "");
+          evalEl.xlsx.href = `/api/evaluate/${encodeURIComponent(message.id)}/download?format=xlsx`;
+          evalEl.csv.href = `/api/evaluate/${encodeURIComponent(message.id)}/download?format=csv`;
+          evalEl.xlsx.setAttribute("download", `${base}_graded.xlsx`);
+          evalEl.csv.setAttribute("download", `${base}_graded.csv`);
+          const s = message.summary;
+          announce(`Jev graded ${plural(s.graded, "answer")}: ${s.pass} pass, ${s.review} to review, ${s.fail} fail.`);
+        } else if (message.type === "error") {
+          throw new Error(message.message);
+        }
+      };
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline;
+        while ((newline = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          if (line) handle(JSON.parse(line));
+        }
+      }
+      if (buffer.trim()) handle(JSON.parse(buffer));
+    } catch (error) {
+      showError(evalEl.error, error.message);
+    } finally {
+      evalRunning = false;
+      updateSlots();
+      renderEval();
+    }
+  }
+
+  function gradePair() {
+    if (!evalFiles.golden || !evalFiles.outputs) return;
+    evalFiles.single = null;
+    const form = new FormData();
+    form.append("golden", evalFiles.golden, evalFiles.golden.name);
+    form.append("outputs", evalFiles.outputs, evalFiles.outputs.name);
+    runGrading(form, evalFiles.outputs.name);
+  }
+
+  function acceptSheet(file) {
+    if (!/\.(xlsx|csv)$/i.test(file.name)) {
+      showError(evalEl.error, "Choose an .xlsx or .csv file.");
+      return false;
+    }
+    return true;
+  }
+
+  function wireSlot(drop, choose, input, onFile) {
+    choose.addEventListener("click", (e) => { e.stopPropagation(); input.click(); });
+    drop.addEventListener("click", () => input.click());
+    drop.addEventListener("keydown", (e) => {
+      if (e.target !== drop) return;
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); }
+    });
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      input.value = "";
+      if (file && acceptSheet(file)) onFile(file);
+    });
+    for (const type of ["dragenter", "dragover"]) {
+      drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("is-over"); });
+    }
+    for (const type of ["dragleave", "drop"]) {
+      drop.addEventListener(type, () => drop.classList.remove("is-over"));
+    }
+    drop.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const file = e.dataTransfer?.files?.[0];
+      if (file && acceptSheet(file)) onFile(file);
+    });
+  }
+
+  wireSlot(evalEl.goldenDrop, evalEl.goldenChoose, evalEl.goldenInput, (file) => {
+    evalFiles.golden = file;
+    showError(evalEl.error, "");
+    updateSlots();
+    if (evalFiles.outputs) gradePair();
+  });
+  wireSlot(evalEl.outputsDrop, evalEl.outputsChoose, evalEl.outputsInput, (file) => {
+    evalFiles.outputs = file;
+    showError(evalEl.error, "");
+    updateSlots();
+    if (evalFiles.golden) gradePair();
+    else showError(evalEl.error, "Load the golden dataset too; grading starts as soon as both are in.");
+  });
+  evalEl.run.addEventListener("click", gradePair);
+  evalEl.choose.addEventListener("click", () => evalEl.input.click());
+  evalEl.input.addEventListener("change", () => {
+    const file = evalEl.input.files?.[0];
+    evalEl.input.value = "";
+    if (!file || !acceptSheet(file)) return;
+    evalFiles.single = file;
+    const form = new FormData();
+    form.append("file", file, file.name);
+    runGrading(form, file.name);
+  });
+  setupSegmented(evalEl.filter, (button) => { evalFilter = button.dataset.filter; renderEval(); });
+  updateSlots();
+
   /* ---------------- start ---------------- */
 
+  if (storage.get("jevkit.mode") === "evaluate") selectMode(1, false);
   el.pathInput.value = storage.get("jevkit.lastPath") || "";
   setKind("yesno");
   loadStatus();

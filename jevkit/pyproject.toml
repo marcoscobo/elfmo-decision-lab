@@ -12,7 +12,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-web = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9"]
+web = ["fastapi>=0.115", "uvicorn>=0.30", "python-multipart>=0.0.9", "openpyxl>=3.1"]
+excel = ["openpyxl>=3.1"]
 mlflow = ["mlflow>=3.0"]
 inspect = ["inspect-ai>=0.3.100"]
 dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "respx>=0.21", "ruff>=0.6", "mypy>=1.11"]
