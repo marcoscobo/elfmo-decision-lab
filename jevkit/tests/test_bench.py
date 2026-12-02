@@ -883,3 +883,29 @@ async def test_rate_limits_are_retried_patiently(monkeypatch: pytest.MonkeyPatch
     async with mock_client(handler) as llm:
         await llm.answer_page("m/one", "T", None, ITEMS)
     assert len(calls) == 6 and sleeps == [2.0] * 5
+
+
+def test_judge_eval_metrics_and_judge_first_page() -> None:
+    from jevkit.bench import JudgeCheck, auroc
+    from jevkit.bench_report import render_html
+
+    def check(source: str, truth: bool, p: float) -> JudgeCheck:
+        verdict = "pass" if p >= 0.9 else "fail" if p <= 0.1 else "unsure"
+        return JudgeCheck(source=source, answer="x", truth=truth, p_pass=p, verdict=verdict)
+
+    rows = [BenchRow(id=f"s/q{i}", set="s", doc="d.pdf", page=1, kind="yesno", level="l",
+                     question="Q?", expect="yes", judged=[check("m/a", truth, p),
+                                                          check("m/a#2", truth, p)])
+            for i, (truth, p) in enumerate([(True, 0.95), (True, 0.97), (False, 0.05),
+                                            (True, 0.6), (False, 0.4)])]
+    report = BenchReport(started=0, seconds=0, jev_model="j", llms=["m/a", "m/a#2"], rows=rows)
+    ev = report.metrics()["judge_eval"]
+    model = ev["models"]["m/a"]  # both runs grouped under the model
+    assert model["n"] == 10 and model["true_accuracy"] == 0.6
+    assert model["estimated_accuracy"] == 0.6 and model["auroc"] == 1.0
+    assert ev["filter"] == {"n": 10, "wrong": 4, "accepted": 4, "accepted_wrong": 0,
+                            "review": 4, "review_wrong": 2, "rejected": 2, "rejected_right": 0}
+    assert auroc([0.9, 0.1], [True, False]) == 1.0 and auroc([0.5], [True]) is None
+    assert auroc([0.5, 0.5], [True, False]) == 0.5
+    page = render_html(report, judge_first=True, title="Judge", heading="Judge")
+    assert page.index("yes/no probability as an evaluator") < page.index("Secondary")

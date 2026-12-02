@@ -467,6 +467,75 @@ def _judge(report: BenchReport, m: dict[str, Any]) -> str:
 </section>"""
 
 
+def _num3(value: float | None) -> str:
+    return "–" if value is None else f"{value:.3f}"
+
+
+def _judge_eval(report: BenchReport, m: dict[str, Any], colors: _Colors) -> str:
+    """Jev's probability of correctness as an evaluator: estimate vs truth, filter, calibration."""
+    ev = m.get("judge_eval") or {}
+    if not ev:
+        return ""
+    rows = "".join(
+        f"<tr><td>{colors.sys(model)}</td><td class='num'>{s['n']}</td>"
+        f"<td class='num'>{_pct(s['true_accuracy'])}</td>"
+        f"<td class='num'>{_pct(s['estimated_accuracy'])}</td>"
+        f"<td class='num'>{(s['estimated_accuracy'] - s['true_accuracy']) * 100:+.1f}</td>"
+        f"<td class='num'>{_num3(s['auroc'])}</td>"
+        f"<td class='num'>{s['wrong_answers']}</td></tr>"
+        for model, s in ev["models"].items())
+    a = ev["all"]
+    rows += (f"<tr><td><b>All answers</b></td><td class='num'><b>{a['n']}</b></td>"
+             f"<td class='num'><b>{_pct(a['true_accuracy'])}</b></td>"
+             f"<td class='num'><b>{_pct(a['estimated_accuracy'])}</b></td>"
+             f"<td class='num'>{(a['estimated_accuracy'] - a['true_accuracy']) * 100:+.1f}</td>"
+             f"<td class='num'><b>{_num3(a['auroc'])}</b></td>"
+             f"<td class='num'>{a['wrong_answers']}</td></tr>")
+    f = ev["filter"]
+    n = f["n"] or 1
+    accepted_share = (f["accepted_wrong"] / f["accepted"] * 100) if f["accepted"] else 0.0
+    lines = [
+        ("All answers, before filtering", f["n"], "100%",
+         f"{f['wrong']} ({f['wrong'] / n * 100:.1f}%)"),
+        ("<b>Accepted</b> (Jev sure it is right)", f["accepted"],
+         f"{f['accepted'] / n * 100:.1f}%",
+         f"<b>{f['accepted_wrong']} ({accepted_share:.2f}%)</b>"),
+        ("Sent to review (unsure)", f["review"], f"{f['review'] / n * 100:.1f}%",
+         str(f["review_wrong"])),
+        ("Rejected (Jev sure it is wrong)", f["rejected"], f"{f['rejected'] / n * 100:.1f}%",
+         f"{f['rejected'] - f['rejected_right']} wrong, {f['rejected_right']} right"),
+    ]
+    filt = "".join(f"<tr><td>{label}</td><td class='num'>{count}</td><td class='num'>{share}</td>"
+                   f"<td class='num'>{wrong}</td></tr>" for label, count, share, wrong in lines)
+    bins = ev["calibration"]["bins"]
+    bars = "".join(
+        f"""<span>{b['from']:.1f}–{b['to']:.1f} <span class="muted">({b['n']})</span></span>
+        <div class="bars"><div class="line">{_bar(b['accuracy'], colors.var(JEV))}
+        <span>{_pct(b['accuracy'], 1)}</span></div></div>""" for b in bins)
+    return f"""
+<section>
+  <h2>Jev's yes/no probability as an evaluator</h2>
+  <p class="muted small">For every LLM answer Jev was shown the page and asked "Is the proposed
+  answer a correct answer to the question according to this material?", without the answer key.
+  Its probability of yes is its estimate that the answer is correct. Below: how well that
+  estimates each model's accuracy, how well it separates right from wrong answers (AUROC: 1 is
+  perfect, 0.5 is chance), and what happens when it is used as a filter
+  (sure = {_sure_pct(report)} or more).</p>
+  <div class="panel scroll"><table><thead><tr><th>Model (all runs)</th><th class="num">Answers</th>
+    <th class="num">True accuracy (key)</th><th class="num">Jev's estimate (p ≥ 0.5)</th>
+    <th class="num">Difference (points)</th><th class="num">AUROC</th>
+    <th class="num">Wrong answers</th>
+    </tr></thead><tbody>{rows}</tbody></table></div>
+  <div class="charts">
+    <div class="panel scroll"><h3>As a filter</h3><table><thead><tr><th></th>
+      <th class="num">Answers</th><th class="num">Share</th><th class="num">Of which wrong</th></tr>
+      </thead><tbody>{filt}</tbody></table></div>
+    <div class="panel"><h3>Calibration: share right per band of Jev's probability</h3>
+      <div class="pair">{bars}</div></div>
+  </div>
+</section>"""
+
+
 def _stability(m: dict[str, Any]) -> str:
     parts = []
     st = m.get("judge_stability") or {}
@@ -619,18 +688,59 @@ def _method(report: BenchReport) -> str:
 </section>"""
 
 
+def _judge_findings(report: BenchReport, m: dict[str, Any]) -> str:
+    ev = m.get("judge_eval") or {}
+    if not ev:
+        return _findings(report, m)
+    a, f = ev["all"], ev["filter"]
+    gaps = [abs(s["estimated_accuracy"] - s["true_accuracy"]) for s in ev["models"].values()]
+    accepted_err = f["accepted_wrong"] / f["accepted"] if f["accepted"] else 0.0
+    cards = [
+        ("Accuracy estimated without a key", f"within {max(gaps) * 100:.1f} pts",
+         f"Jev's estimate of each model's accuracy was within {max(gaps) * 100:.1f} points of the "
+         f"truth ({len(gaps)} models, {a['n']} answers)."),
+        ("Errors left after filtering", f"{accepted_err * 100:.2f}%",
+         f"of the {f['accepted']} answers Jev accepted were wrong, against "
+         f"{f['wrong'] / max(1, f['n']) * 100:.1f}% of all answers before filtering."),
+        ("Sent to review", f"{f['review'] / max(1, f['n']) * 100:.0f}%",
+         f"of answers; {f['accepted'] / max(1, f['n']) * 100:.0f}% were accepted and "
+         f"{f['rejected'] / max(1, f['n']) * 100:.0f}% rejected automatically."),
+        ("Separates right from wrong", f"AUROC {_num3(a['auroc'])}",
+         "1.0 would rank every right answer above every wrong one; 0.5 is chance."),
+    ]
+    body = "".join(f"""<div class="finding"><span class="eyebrow">{_e(k)}</span>
+      <span class="big">{_e(v)}</span><p>{_e(text)}</p></div>""" for k, v, text in cards)
+    return f'<section><div class="findings">{body}</div></section>'
+
+
 def render_html(report: BenchReport, *, fragment: bool = False,
                 title: str = "Jev Drawing Benchmark",
-                heading: str = "Jev and frontier LLMs on the same drawing questions") -> str:
-    """The report as one HTML page (see the module docstring)."""
+                heading: str = "Jev and frontier LLMs on the same drawing questions",
+                judge_first: bool = False) -> str:
+    """The report as one HTML page (see the module docstring). ``judge_first`` leads with
+    Jev as an evaluator of the LLMs' answers (for runs whose point is the judge); Jev's own
+    answers then follow as a secondary comparison."""
     m = report.metrics()
     colors = _Colors(report.systems)
     css = _CSS % {f"s{i}{mode}": SERIES[i][j] for i in range(len(SERIES))
                   for j, mode in enumerate("ld")}
-    body = "".join([
-        _header(report, m, heading), _findings(report, m), _systems(report, m, colors),
-        _head_to_head(report, m, colors), _judge(report, m), _reliability(report, m, colors),
-        _by_doc(report, m, colors), _rows(report, m, colors), _method(report)])
+    if judge_first:
+        sections = [
+            _header(report, m, heading), _judge_findings(report, m),
+            _judge_eval(report, m, colors), _judge(report, m),
+            '<section><h2>Secondary: Jev answering the same questions itself</h2><p class="muted '
+            'small">Not the judge test: here Jev answers the questions like the LLMs do, as a '
+            'comparison of the two as readers.</p></section>',
+            _systems(report, m, colors), _head_to_head(report, m, colors),
+            _reliability(report, m, colors), _by_doc(report, m, colors),
+            _rows(report, m, colors), _method(report)]
+    else:
+        sections = [
+            _header(report, m, heading), _findings(report, m), _systems(report, m, colors),
+            _head_to_head(report, m, colors), _judge(report, m), _judge_eval(report, m, colors),
+            _reliability(report, m, colors), _by_doc(report, m, colors),
+            _rows(report, m, colors), _method(report)]
+    body = "".join(sections)
     head = (f'<title>{_e(title)}</title>\n'
             '<meta name="claude:viewport-fit-sides" content="cover">\n'
             f"<style>{css}</style>\n")

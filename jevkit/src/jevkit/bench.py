@@ -186,6 +186,7 @@ class BenchReport(BaseModel):
         head = {model: _head_to_head(self.rows, model) for model in self.llms}
         return {"systems": systems, "head_to_head": head, "judge": _judge_metrics(self.rows),
                 "judge_disagreements": _judge_disagreements(self.rows),
+                "judge_eval": _judge_eval(self.rows),
                 "judge_stability": _judge_stability(self.rows),
                 "repeats": _repeat_stability(self.rows, self.llms),
                 "suspect_keys": _suspect_keys(self.rows, self.systems),
@@ -388,6 +389,62 @@ def _judge_metrics(rows: Sequence[BenchRow]) -> dict[str, Any]:
     for name in sorted(by_source):
         out[name] = _judge_group(by_source[name])
     return out
+
+
+def auroc(scores: Sequence[float], labels: Sequence[bool]) -> float | None:
+    """Probability that a random right answer gets a higher score than a random wrong one."""
+    pos = [s for s, ok in zip(scores, labels, strict=True) if ok]
+    neg = [s for s, ok in zip(scores, labels, strict=True) if not ok]
+    if not pos or not neg:
+        return None
+    ranked = sorted(scores)
+    # rank-sum (Mann-Whitney) with average ranks for ties
+    ranks: dict[float, float] = {}
+    i = 0
+    while i < len(ranked):
+        j = i
+        while j + 1 < len(ranked) and ranked[j + 1] == ranked[i]:
+            j += 1
+        ranks[ranked[i]] = (i + j) / 2 + 1
+        i = j + 1
+    rank_sum = sum(ranks[s] for s in pos)
+    return (rank_sum - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg))
+
+
+def _judge_eval(rows: Sequence[BenchRow]) -> dict[str, Any]:
+    """Jev's probability of correctness as an evaluator of the LLMs' answers (no key):
+    its estimate of each model's accuracy against the truth, how well the probability ranks
+    right above wrong answers, its calibration, and what a pass/review/fail filter does."""
+    checks = [(row, c) for row in rows for c in row.judged if c.source not in ("key", "wrong")]
+    if not checks:
+        return {}
+
+    def summary(cs: Sequence[JudgeCheck]) -> dict[str, Any]:
+        n = len(cs)
+        truth = [c.truth for c in cs]
+        p = [c.p_pass for c in cs]
+        return {"n": n, "true_accuracy": sum(truth) / n,
+                "estimated_accuracy": sum(x >= 0.5 for x in p) / n,
+                "mean_p": sum(p) / n, "auroc": auroc(p, truth),
+                "wrong_answers": n - sum(truth)}
+
+    by_model: dict[str, list[JudgeCheck]] = defaultdict(list)
+    for _, c in checks:
+        by_model[api_model(c.source)].append(c)
+    every = [c for _, c in checks]
+    accepted = [c for c in every if c.verdict == "pass"]
+    review = [c for c in every if c.verdict == "unsure"]
+    rejected = [c for c in every if c.verdict == "fail"]
+    return {
+        "all": summary(every),
+        "models": {model: summary(cs) for model, cs in by_model.items()},
+        "calibration": calibration([(c.p_pass, c.truth) for c in every]),
+        "filter": {
+            "n": len(every), "wrong": sum(not c.truth for c in every),
+            "accepted": len(accepted), "accepted_wrong": sum(not c.truth for c in accepted),
+            "review": len(review), "review_wrong": sum(not c.truth for c in review),
+            "rejected": len(rejected), "rejected_right": sum(c.truth for c in rejected)},
+    }
 
 
 def _judge_disagreements(rows: Sequence[BenchRow]) -> list[dict[str, Any]]:
