@@ -1122,6 +1122,7 @@
       evalRunning = false;
       updateSlots();
       renderEval();
+      loadStatus();  // grading spent credit: show what is left
     }
   }
 
@@ -1200,6 +1201,12 @@
   el.pathInput.value = storage.get("jevkit.lastPath") || "";
   setKind("yesno");
   loadStatus();
+  // Keep the credit badge current: the key file is re-read on every request, so a new key
+  // or credit spent elsewhere shows up within a minute, and as soon as the tab is visible again.
+  globalThis.setInterval?.(() => { if (document.visibilityState !== "hidden") loadStatus(); }, 60000);
+  document.addEventListener?.("visibilitychange", () => {
+    if (document.visibilityState !== "hidden") loadStatus();
+  });
   // Reopen the material loaded last, unless the user has started loading other material meanwhile.
   const startToken = loadToken;
   api("/api/collections").then((list) => {
