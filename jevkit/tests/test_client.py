@@ -164,9 +164,10 @@ async def test_retries_transient_errors_then_succeeds(settings: Settings, no_sle
         ok({"q": {"noul": 0.9}}),
     ])
     async with JevClient(settings) as jev:
-        answer, _ = await jev.ask("x", YESNO)
+        answer, usage = await jev.ask("x", YESNO)
     assert answer.label == "Yes"
     assert route.call_count == 3
+    assert usage.requests == jev.total_usage.requests == 3
     assert len(no_sleep) == 2
     # exponential back-off with +-20 % jitter: ~0.5 s, then ~1 s
     assert 0.4 <= no_sleep[0] <= 0.6
@@ -179,9 +180,70 @@ async def test_network_error_is_retried(settings: Settings, no_sleep: list[float
                                               httpx.ReadTimeout("slow"),
                                               ok({"q": {"noul": 0.1}})])
     async with JevClient(settings) as jev:
-        answer, _ = await jev.ask("x", YESNO)
+        answer, usage = await jev.ask("x", YESNO)
     assert answer.label == "No"
     assert route.call_count == 3
+    assert usage.requests == jev.total_usage.requests == 3
+
+
+@respx.mock
+async def test_retry_aggregates_reported_cost_and_tokens_before_success(
+        no_sleep: list[float]) -> None:
+    route = respx.post(URL).mock(side_effect=[
+        httpx.Response(500, json={"error": {"message": "Synthetic upstream failure"},
+                                  "usage": {"input_tokens": 40, "output_tokens": 2,
+                                            "cost": 0.004}}),
+        ok({"q": {"noul": 0.99}}, cost=0.006),
+    ])
+    async with JevClient(Settings(max_retries=1)) as jev:
+        answer, usage = await jev.ask("Synthetic sample", YESNO)
+    assert answer.label == "Yes"
+    assert route.call_count == usage.requests == 2
+    assert usage.input_tokens == 160
+    assert usage.output_tokens == 5
+    assert usage.cost == pytest.approx(0.01)
+    assert jev.total_usage == usage
+    assert len(no_sleep) == 1
+
+
+@respx.mock
+@pytest.mark.parametrize("terminal_status", [400, 500])
+async def test_terminal_retry_error_keeps_usage_from_all_attempts(
+        terminal_status: int, no_sleep: list[float]) -> None:
+    route = respx.post(URL).mock(side_effect=[
+        httpx.Response(500, json={"error": {"message": "First synthetic failure"},
+                                  "usage": {"input_tokens": 40, "output_tokens": 2,
+                                            "cost": 0.004}}),
+        httpx.Response(terminal_status, json={"error": {"message": "Final synthetic failure"},
+                                              "usage": {"input_tokens": 60,
+                                                        "output_tokens": 3, "cost": 0.006}}),
+    ])
+    expected_error = JevRequestError if terminal_status == 400 else JevServiceError
+    async with JevClient(Settings(max_retries=1)) as jev:
+        with pytest.raises(expected_error) as info:
+            await jev.ask("Synthetic sample", YESNO)
+    assert route.call_count == info.value.usage.requests == 2
+    assert info.value.status == terminal_status
+    assert info.value.usage.input_tokens == 100
+    assert info.value.usage.output_tokens == 5
+    assert info.value.usage.cost == pytest.approx(0.01)
+    assert jev.total_usage == info.value.usage
+    assert len(no_sleep) == 1
+
+
+@respx.mock
+async def test_invalid_answer_payload_keeps_its_reported_billed_usage() -> None:
+    respx.post(URL).mock(return_value=httpx.Response(200, json={
+        "answers": None,
+        "usage": {"input_tokens": 40, "output_tokens": 2, "cost": 0.004},
+    }))
+    async with JevClient(Settings(max_retries=0)) as jev:
+        with pytest.raises(JevServiceError) as info:
+            await jev.ask("Synthetic sample", YESNO)
+    assert info.value.usage.requests == 1
+    assert info.value.usage.input_tokens == 40
+    assert info.value.usage.cost == pytest.approx(0.004)
+    assert jev.total_usage == info.value.usage
 
 
 @respx.mock
@@ -497,8 +559,31 @@ async def test_failed_batch_error_carries_the_usage_of_the_other_batches() -> No
         with pytest.raises(JevRequestError) as info:
             await jev.ask_many("x", questions)
     assert route.call_count == 2
-    assert info.value.usage.requests == 1
+    assert info.value.usage.requests == 2
     assert info.value.usage.cost == pytest.approx(jev.total_usage.cost) == pytest.approx(0.0003)
+
+
+@respx.mock
+async def test_failed_batches_aggregate_their_own_and_successful_batch_usage() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        name = next(iter(body_of(request)["questions"]))
+        if name == "a":
+            return ok({name: {"noul": 0.99}}, cost=0.001)
+        cost, status = (0.002, 400) if name == "b" else (0.003, 500)
+        return httpx.Response(status, json={"error": {"message": "Synthetic billed failure"},
+                                            "usage": {"cost": cost, "input_tokens": 10,
+                                                      "output_tokens": 1}})
+
+    route = respx.post(URL).mock(side_effect=answer)
+    questions = {name: Question.yesno(f"Is sample {name} blue?") for name in ("a", "b", "c")}
+    async with JevClient(Settings(batch_size=1, max_retries=0)) as jev:
+        with pytest.raises(JevRequestError) as info:
+            await jev.ask_many("Synthetic samples", questions)
+    assert route.call_count == info.value.usage.requests == 3
+    assert info.value.usage.cost == pytest.approx(0.006)
+    assert info.value.usage.input_tokens == 140
+    assert info.value.usage.output_tokens == 5
+    assert jev.total_usage == info.value.usage
 
 
 @respx.mock

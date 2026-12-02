@@ -94,6 +94,24 @@ def _usage_number(value: Any) -> float:
     return number if math.isfinite(number) else 0.0
 
 
+def _response_usage(response: httpx.Response, seconds: float) -> Usage:
+    """Usage reported even by an unsuccessful response; count every HTTP attempt."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    raw = body.get("usage") if isinstance(body, dict) else None
+    if not isinstance(raw, dict):
+        raw = {}
+    return Usage(
+        requests=1,
+        input_tokens=int(_usage_number(raw.get("input_tokens"))),
+        output_tokens=int(_usage_number(raw.get("output_tokens"))),
+        cost=_usage_number(raw.get("cost")),
+        seconds=seconds,
+    )
+
+
 def _error_message(response: httpx.Response) -> str:
     """Readable message from an OpenRouter/Jev error body (any API key in it is hidden)."""
     return KEY_PATTERN.sub("sk-or-…", str(_raw_error_message(response)))
@@ -196,17 +214,28 @@ class JevClient:
 
     # -- raw ---------------------------------------------------------------
     async def decide(self, state: State, questions: Mapping[str, Mapping[str, Any]]) -> Decision:
-        """Send one request. ``questions`` are in Jev's wire format."""
+        """Send a logical request. ``questions`` are in Jev's wire format.
+
+        Usage includes all attempts and any provider-reported tokens/costs, including
+        failed responses. A lost response can still have been billed; its unknown
+        charge cannot be recovered here and is not included in the reported cost.
+        """
         if not questions:
             raise JevRequestError("Ask at least one question.")
         check_key_destination(self.settings, self.settings.decisions_url)
         body = {"model": self.settings.model, "state": state, "questions": dict(questions)}
         attempts = self.settings.max_retries + 1
         last_error: JevkitError | None = None
+        usage = Usage()
         self._bind_loop()
         for attempt in range(attempts):
-            key = resolve_api_key(self.settings)  # re-read each time: k.txt may change
+            try:
+                key = resolve_api_key(self.settings)  # re-read each time: k.txt may change
+            except JevkitError as exc:
+                exc.usage = usage
+                raise
             started = time.perf_counter()
+            response: httpx.Response | None = None
             try:
                 async with self._semaphore:
                     response = await self._client().post(
@@ -216,36 +245,35 @@ class JevClient:
                     )
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 last_error = JevServiceError(f"Could not reach Jev ({type(exc).__name__}).")
+                attempt_usage = Usage(requests=1, seconds=time.perf_counter() - started)
             else:
-                seconds = time.perf_counter() - started
+                attempt_usage = _response_usage(response, time.perf_counter() - started)
+            usage = usage + attempt_usage
+            self.total_usage = self.total_usage + attempt_usage
+            if response is not None:
                 if response.status_code == 200:
-                    return self._decision(response, seconds)
+                    try:
+                        return self._decision(response, usage)
+                    except JevkitError as exc:
+                        exc.usage = usage
+                        raise
                 last_error = self._http_error(response)
                 if response.status_code not in _RETRY_STATUSES:
+                    last_error.usage = usage
                     raise last_error
             if attempt + 1 < attempts:
                 await asyncio.sleep(min(8.0, 0.5 * 2**attempt) * (0.8 + 0.4 * random.random()))
         assert last_error is not None
+        last_error.usage = usage
         raise last_error
 
-    def _decision(self, response: httpx.Response, seconds: float) -> Decision:
+    def _decision(self, response: httpx.Response, usage: Usage) -> Decision:
         try:
             body = response.json()
         except ValueError as exc:
             raise JevServiceError("Jev returned a response that is not JSON.") from exc
         if not isinstance(body, dict) or not isinstance(body.get("answers"), dict):
             raise JevServiceError(_error_message(response))
-        raw_usage = body.get("usage")
-        if not isinstance(raw_usage, dict):
-            raw_usage = {}
-        usage = Usage(
-            requests=1,
-            input_tokens=int(_usage_number(raw_usage.get("input_tokens"))),
-            output_tokens=int(_usage_number(raw_usage.get("output_tokens"))),
-            cost=_usage_number(raw_usage.get("cost")),
-            seconds=seconds,
-        )
-        self.total_usage = self.total_usage + usage
         # An answer that is not an object counts as missing (ask_many reports it).
         answers = {str(k): v for k, v in body["answers"].items() if isinstance(v, dict)}
         request_id = body.get("id")
@@ -290,6 +318,7 @@ class JevClient:
         failure: BaseException | None = None
         for result in results:
             if isinstance(result, BaseException):
+                usage = usage + (getattr(result, "usage", None) or Usage())
                 failure = failure or result
                 continue
             usage = usage + result.usage
@@ -299,7 +328,7 @@ class JevClient:
                                                  sure_threshold=self.settings.sure_threshold)
         if failure is not None:
             if isinstance(failure, JevkitError):
-                failure.usage = usage  # the batches that succeeded were still paid for
+                failure.usage = usage  # every successful or failed batch may have been paid for
             raise failure
         missing = [name for name in names if name not in answers]
         if missing:

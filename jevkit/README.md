@@ -104,6 +104,12 @@ asyncio.run(main())
 More: [integrations](docs/integrations.md), [HTTP API](docs/http-api.md),
 [architecture](docs/architecture.md), [team overview](TEAM_BRIEF.md).
 
+Usage includes provider-reported tokens and charges from successful and failed retry
+attempts. A lost response can still have been billed: its unknown charge cannot be
+reconstructed and is not included in the reported cost. Spending caps reserve estimates;
+actual provider charges may exceed them. Reaching the cap prevents further requests,
+including Jev requests; `--max-cost 0` makes no model calls.
+
 ## Configuration
 
 | Variable | Default | Meaning |
