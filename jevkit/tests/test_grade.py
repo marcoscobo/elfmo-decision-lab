@@ -196,3 +196,46 @@ def test_a_golden_file_in_the_outputs_slot_is_refused() -> None:
     golden_like = b"question,answer,generated_answer,binary_label\nWhat is layer 3 of US1?,x,,\n"
     with pytest.raises(DocumentError, match="no model answers"):
         merge_tables(GOLDEN, "golden.csv", golden_like, "golden_dataset_granlund.csv")
+
+
+def test_other_judge_verdicts_attach_by_id_and_are_summarised() -> None:
+    import csv as _csv
+
+    from jevkit.grade import attach_judge_verdicts, read_judge_verdicts
+
+    buffer = io.StringIO()
+    writer = _csv.writer(buffer)
+    writer.writerow(["comparison_id", "question", "large_rag_answer", "adaptive_rag_answer"])
+    writer.writerow(["id-1", "What is layer 3 of US1?", "120 mm insulation", "WRONG 50 mm"])
+    table = merge_tables(GOLDEN, "golden.csv", buffer.getvalue().encode(), "report.csv")
+    lines = [json.dumps({"id": "id-1", "query": "What is layer 3 of US1?", "verdict": "escalate",
+                         "escalation_reasons": ["contradicted_claim"],
+                         "runtime": {"claims": [{"claim": "50 mm", "status": "contradicted",
+                                                 "rationale": "chunk says 120 mm"}]},
+                         "meta": {"judge_model": "x/haiku", "latency_ms": 4000,
+                                  "usage": {"cost": 0.001}, "offline_usage": {"cost": 0.0005}}})]
+    verdicts = read_judge_verdicts("\n".join(lines).encode(), "adaptive_rag.verdicts.jsonl")
+    assert verdicts[0]["pipeline"] == "adaptive_rag"
+    assert verdicts[0]["cost"] == pytest.approx(0.0015)
+    attach_judge_verdicts(table, verdicts)
+    judged = [r for r in table.rows if r.get("judge_verdict")]
+    assert len(judged) == 1 and judged[0]["system"] == "adaptive_rag"
+    assert judged[0]["judge_reasons"] == "contradicted claim"
+    assert "120 mm" in judged[0]["judge_note"]
+    assert table.match["judge"]["matched"] == 1
+
+
+async def test_summary_compares_jev_with_the_other_judge() -> None:
+    from jevkit.grade import attach_judge_verdicts
+
+    table = merge_tables(GOLDEN, "golden.csv", OUTPUTS, "outputs.csv")
+    attach_judge_verdicts(table, [
+        {"id": "", "question": "What is layer 3 of US1?", "pipeline": "answer", "verdict": "pass",
+         "reasons": "", "cost": 0.0015, "latency": 4.0, "model": "x/haiku", "note": ""},
+        {"id": "", "question": "What is layer 2 of VS1?", "pipeline": "answer",
+         "verdict": "escalate", "reasons": "contradicted claim", "cost": 0.0015, "latency": 4.0,
+         "model": "x/haiku", "note": ""}])
+    o = (await grade_table(table, jev(complete=0.9))).summary()["other_judge"]
+    cells = (o["both_accept"], o["both_flag"], o["only_jev_flags"], o["only_other_flags"])
+    assert cells == (1, 1, 0, 0)
+    assert o["mean_cost_usd"] == pytest.approx(0.0015) and o["model"] == "x/haiku"

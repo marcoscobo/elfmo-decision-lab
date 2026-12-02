@@ -962,6 +962,8 @@
     goldenName: $("#golden-name"),
     outputsDrop: $("#outputs-drop"), outputsChoose: $("#outputs-choose"), outputsInput: $("#outputs-input"),
     outputsName: $("#outputs-name"),
+    judgeDrop: $("#judge-drop"), judgeChoose: $("#judge-choose"), judgeInput: $("#judge-input"),
+    judgeName: $("#judge-name"), judges: $("#eval-judges"),
     run: $("#eval-run"), choose: $("#eval-choose"), input: $("#eval-input"), hint: $("#eval-hint"),
     error: $("#eval-error"), progress: $("#eval-progress"), progressBar: $("#eval-progress-bar"),
     progressText: $("#eval-progress-text"),
@@ -969,7 +971,7 @@
     filter: $("#eval-filter"),
     rows: $("#eval-rows"), head: $("#eval-head"), xlsx: $("#eval-xlsx"), csv: $("#eval-csv"),
   };
-  const evalFiles = { golden: null, outputs: null, single: null };
+  const evalFiles = { golden: null, outputs: null, single: null, judge: null };
   let evalData = null;
   let evalFilter = "all";
   let evalRunning = false;
@@ -997,6 +999,40 @@
     if (passed.length === names.length) return "all";
     if (!passed.length) return "none";
     return passed.length === 1 ? `only:${passed[0]}` : "some";
+  }
+
+  function judgeLine(r) {
+    if (!r.judge_verdict) return null;
+    const model = (r.judge_model || "LLM judge").split("/").pop();
+    return h("div", { class: "judge-line", title: r.judge_note || "" },
+      h("span", { text: `${model}:` }),
+      h("span", { class: `judge-chip ${r.judge_verdict}`, text: r.judge_verdict }),
+      r.judge_reasons ? h("span", { text: r.judge_reasons }) : null);
+  }
+
+  function renderJudges() {
+    const o = evalData?.summary?.other_judge;
+    evalEl.judges.hidden = !o;
+    if (!o) return;
+    const model = (o.model || "Other judge").split("/").pop();
+    const cost = (x) => (x == null ? "–" : `$${x < 0.001 ? x.toFixed(6) : x.toFixed(4)}`);
+    const secs = (x) => (x == null ? "–" : `${x.toFixed(1)} s`);
+    const ratio = o.mean_cost_usd && o.jev_mean_cost_usd ? Math.round(o.mean_cost_usd / o.jev_mean_cost_usd) : null;
+    const header = ["Judge", "Checks the answer against", "Flagged", "Cost per answer", "Time per answer"];
+    evalEl.judges.replaceChildren(
+      h("h3", { text: `Jev and ${model} on the same ${o.compared} answers${o.pipeline ? ` (${prettySystem(o.pipeline)})` : ""}` }),
+      h("table", {},
+        h("thead", {}, h("tr", {}, ...header.map((t, i) => h("th", { class: i > 1 ? "num" : "", text: t })))),
+        h("tbody", {},
+          h("tr", {}, h("td", { text: "Jev" }), h("td", { text: "the golden answer" }),
+            h("td", { class: "num", text: `${o.both_flag + o.only_jev_flags} of ${o.compared}` }),
+            h("td", { class: "num", text: cost(o.jev_mean_cost_usd) }),
+            h("td", { class: "num", text: secs(o.jev_mean_seconds) })),
+          h("tr", {}, h("td", { text: model }), h("td", { text: "the retrieved chunks (no golden answer)" }),
+            h("td", { class: "num", text: `${o.both_flag + o.only_other_flags} of ${o.compared}` }),
+            h("td", { class: "num", text: cost(o.mean_cost_usd) }),
+            h("td", { class: "num", text: secs(o.mean_seconds) })))),
+      h("p", { class: "judge-note", text: `Both accept ${o.both_accept} · both flag ${o.both_flag} · only Jev flags ${o.only_jev_flags} (review, incomplete or fail) · only ${model} escalates ${o.only_other_flags}.${ratio ? ` ${model} costs about ${ratio}× as much per answer.` : ""}` }));
   }
 
   function resultLabel(cat, names) {
@@ -1096,6 +1132,7 @@
     if (final) stats.push(stat(money(final.cost_usd || 0), `Jev's cost for ${plural(final.graded, "answer")}`));
     evalEl.summary.replaceChildren(...stats);
     renderSystems();
+    renderJudges();
 
     const bar = (p) => p == null
       ? h("span", { class: "muted", text: "–" })
@@ -1127,7 +1164,8 @@
                 r.p_truthful == null ? null : h("span", { class: "pipe-scores", text: `truthful ${pct(r.p_truthful)} · complete ${pct(r.p_complete ?? 0)}` })),
               h("div", { class: "clamp", text: answerText(r) }),
               r.outcome && r.outcome !== "answer" ? h("span", { class: "outcome-tag", text: `pipeline: ${r.outcome.replace(/_/g, " ")}` }) : null,
-              r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null);
+              r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null,
+              judgeLine(r));
           }),
           h("td", {}, h("span", { class: `result-tag ${cat.startsWith("only:") ? "only" : cat}`, text: resultLabel(cat, names) })));
       }));
@@ -1149,7 +1187,8 @@
         h("td", { class: "text" }, h("div", { class: "clamp", text: r.golden })),
         h("td", { class: "text" },
           h("div", { class: "clamp", text: answerText(r) }),
-          r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null),
+          r.sources ? h("div", { class: "eval-sources clamp", text: `Sources: ${r.sources}` }) : null,
+          judgeLine(r)),
         h("td", {}, bar(r.p_truthful)),
         h("td", { class: "num", text: r.p_complete == null ? "–" : pct(r.p_complete) }),
         h("td", {}, chip(r.verdict)),
@@ -1176,6 +1215,8 @@
     const name = (file, fallback) => (file ? `${file.name} · ${Math.max(1, Math.round(file.size / 1024))} KB` : fallback);
     evalEl.goldenName.textContent = name(evalFiles.golden, "Columns question and answer · .xlsx or .csv");
     evalEl.outputsName.textContent = name(evalFiles.outputs, "The RAG pipeline's report with its answers (question, answer, sources) · grading starts when dropped");
+    evalEl.judgeName.textContent = name(evalFiles.judge, "e.g. an LLM judge run (.jsonl) · shown next to Jev's grades");
+    evalEl.judgeDrop.classList.toggle("is-loaded", !!evalFiles.judge);
     evalEl.goldenDrop.classList.toggle("is-loaded", !!evalFiles.golden);
     evalEl.outputsDrop.classList.toggle("is-loaded", !!evalFiles.outputs);
     evalEl.run.disabled = evalRunning || !(evalFiles.golden && evalFiles.outputs);
@@ -1267,6 +1308,7 @@
     const form = new FormData();
     form.append("golden", evalFiles.golden, evalFiles.golden.name);
     form.append("outputs", evalFiles.outputs, evalFiles.outputs.name);
+    if (evalFiles.judge) form.append("judge", evalFiles.judge, evalFiles.judge.name);
     runGrading(form, evalFiles.outputs.name);
   }
 
@@ -1278,7 +1320,13 @@
     return true;
   }
 
-  function wireSlot(drop, choose, input, onFile) {
+  function wireSlot(drop, choose, input, onFile, pattern = null) {
+    const accept = (file) => {
+      if (!pattern) return acceptSheet(file);
+      if (pattern.test(file.name)) return true;
+      showError(evalEl.error, "Choose a .jsonl or .json file.");
+      return false;
+    };
     choose.addEventListener("click", (e) => { e.stopPropagation(); input.click(); });
     drop.addEventListener("click", () => input.click());
     drop.addEventListener("keydown", (e) => {
@@ -1288,7 +1336,7 @@
     input.addEventListener("change", () => {
       const file = input.files?.[0];
       input.value = "";
-      if (file && acceptSheet(file)) onFile(file);
+      if (file && accept(file)) onFile(file);
     });
     for (const type of ["dragenter", "dragover"]) {
       drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("is-over"); });
@@ -1299,7 +1347,7 @@
     drop.addEventListener("drop", (e) => {
       e.preventDefault();
       const file = e.dataTransfer?.files?.[0];
-      if (file && acceptSheet(file)) onFile(file);
+      if (file && accept(file)) onFile(file);
     });
   }
 
@@ -1316,6 +1364,12 @@
     if (evalFiles.golden) gradePair();
     else showError(evalEl.error, "Load the golden dataset too; grading starts as soon as both are in.");
   });
+  wireSlot(evalEl.judgeDrop, evalEl.judgeChoose, evalEl.judgeInput, (file) => {
+    evalFiles.judge = file;
+    showError(evalEl.error, "");
+    updateSlots();
+    if (evalFiles.golden && evalFiles.outputs) gradePair();
+  }, /\.(jsonl|json)$/i);
   evalEl.run.addEventListener("click", gradePair);
   evalEl.choose.addEventListener("click", () => evalEl.input.click());
   evalEl.input.addEventListener("change", () => {

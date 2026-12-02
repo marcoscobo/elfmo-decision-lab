@@ -108,6 +108,9 @@ class GradeTable(BaseModel):
             "cost_usd": self.usage.cost, "requests": self.usage.requests,
             **({"match": self.match} if self.match else {}),
         }
+        other = self._other_judge_summary()
+        if other:
+            out["other_judge"] = other
         systems = sorted({str(row.get("system", "")) for row in self.rows} - {""})
         if systems:
             out["by_system"] = {name: self._system_summary(name) for name in systems}
@@ -143,6 +146,40 @@ class GradeTable(BaseModel):
             "mean_p_truthful": (sum(r.p_truthful or 0 for r in graded) / n) if n else None,
             "mean_p_complete": (sum(r.p_complete or 0 for r in graded) / n) if n else None,
             "pipeline_cost_usd": sum(known) if known else None,
+        }
+
+
+    def _other_judge_summary(self) -> dict[str, Any]:
+        """Another judge's verdicts (e.g. an LLM judge) next to Jev's, on the same answers."""
+        by_row = {r.row: r for r in self.results}
+        pairs = [(row, by_row.get(i)) for i, row in enumerate(self.rows)
+                 if row.get("judge_verdict")]
+        if not pairs:
+            return {}
+        both = [(row, r) for row, r in pairs if r is not None and r.p_truthful is not None]
+        flagged = [row for row, _ in pairs if row["judge_verdict"] != "pass"]
+        costs = [c for c in (_number(row.get("judge_cost")) for row, _ in pairs) if c is not None]
+        times = [t for t in (_number(row.get("judge_latency")) for row, _ in pairs)
+                 if t is not None]
+        jev_flag = [r.verdict != "pass" for _, r in both]
+        other_flag = [row["judge_verdict"] != "pass" for row, _ in both]
+        cells = list(zip(jev_flag, other_flag, strict=True))
+        return {
+            "model": next((row.get("judge_model") for row, _ in pairs
+                           if row.get("judge_model")), ""),
+            "pipeline": next((row.get("system") for row, _ in pairs if row.get("system")), ""),
+            "judged": len(pairs), "flagged": len(flagged),
+            "mean_cost_usd": (sum(costs) / len(costs)) if costs else None,
+            "mean_seconds": (sum(times) / len(times)) if times else None,
+            "jev_mean_cost_usd": (self.usage.cost / self.usage.requests) if self.usage.requests
+            else None,
+            "jev_mean_seconds": (self.usage.seconds / self.usage.requests) if self.usage.requests
+            else None,
+            "compared": len(both),
+            "both_accept": sum(1 for j, o in cells if not j and not o),
+            "both_flag": sum(1 for j, o in cells if j and o),
+            "only_jev_flags": sum(1 for j, o in cells if j and not o),
+            "only_other_flags": sum(1 for j, o in cells if o and not j),
         }
 
 
@@ -228,6 +265,7 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
                             "pipeline's report with its answers in slot 2.")
     os_ = _pick(o_cols, OUTPUT_COLUMN_NAMES["sources"])
     chunks_col = _pick(o_cols, ("chunks_used", "chunks", "retrieved_chunks"))
+    cid_col = _pick(o_cols, ("comparison_id", "record_id", "response_id", "run_id"))
     gid, oid = _pick(g_cols, ID_NAMES), _pick(o_cols, ID_NAMES)
     by_id = bool(gid and oid)
 
@@ -255,6 +293,8 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
             row: dict[str, Any] = {"question": str(g.get(gq, "") or ""),
                                    "golden_answer": str(g.get(ga, "") or ""),
                                    "generated_answer": answer, "sources": sources}
+            if cid_col:
+                row["comparison_id"] = str(out.get(cid_col, "") or "")
             if multi:
                 row["system"] = system
                 outcome = _pick(o_cols, (f"{system}_outcome",))
@@ -288,6 +328,87 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
         columns = ["question", "system", "outcome", "golden_answer", "generated_answer",
                    "sources", "pipeline_cost"]
     return GradeTable(columns=columns, rows=rows, mapping=dict(MERGED), match=match)
+
+
+def read_judge_verdicts(data: bytes, filename: str) -> list[dict[str, Any]]:
+    """Another judge's verdicts: JSON lines (or a JSON list) with id, query, verdict
+    ("pass" / "escalate"), escalation_reasons and meta (judge_model, usage.cost, latency_ms),
+    as written by an LLM judge run. The file name's start ("adaptive_rag.verdicts.jsonl")
+    names the pipeline it judged."""
+    import json
+
+    text = data.decode("utf-8-sig", errors="replace").strip()
+    try:
+        items = json.loads(text) if text.startswith("[") else [
+            json.loads(line) for line in text.splitlines() if line.strip()]
+    except ValueError as exc:
+        raise DocumentError(f"{Path(filename).name}: not JSON lines ({exc}).") from None
+    pipeline = Path(filename).name.split(".")[0]
+    out = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        meta: dict[str, Any] = item["meta"] if isinstance(item.get("meta"), dict) else {}
+        cost = 0.0
+        for key in ("usage", "offline_usage"):
+            usage = meta.get(key)
+            if isinstance(usage, dict):
+                cost += _number(usage.get("cost")) or 0.0
+        latency = _number(meta.get("latency_ms"))
+        note = ""
+        runtime: dict[str, Any] = (item["runtime"] if isinstance(item.get("runtime"), dict)
+                                   else {})
+        for claim in runtime.get("claims") or []:
+            if isinstance(claim, dict) and claim.get("status") not in (None, "supported"):
+                note = (f"{claim.get('status')}: {claim.get('claim', '')} "
+                        f"({claim.get('rationale', '')})")
+                break
+        reasons = item.get("escalation_reasons") or []
+        out.append({
+            "id": str(item.get("id", "") or ""),
+            "question": str(item.get("query") or item.get("question") or ""),
+            "pipeline": str(item.get("pipeline") or item.get("system") or pipeline),
+            "verdict": str(item.get("verdict", "") or ""),
+            "reasons": ", ".join(str(r).replace("_", " ") for r in reasons)
+            if isinstance(reasons, list) else str(reasons),
+            "cost": cost or None, "latency": latency / 1000 if latency is not None else None,
+            "model": str(meta.get("judge_model") or meta.get("served_model") or ""),
+            "note": note[:600],
+        })
+    if not out:
+        raise DocumentError(f"{Path(filename).name} has no judge verdicts.")
+    return out
+
+
+def attach_judge_verdicts(table: GradeTable, verdicts: Sequence[Mapping[str, Any]]) -> None:
+    """Put another judge's verdicts on the rows they judged: by answer id (comparison_id)
+    when both have one, else by question and pipeline."""
+    by_id = {str(row.get("comparison_id")): i for i, row in enumerate(table.rows)
+             if row.get("comparison_id")}
+    by_question: dict[tuple[str, str], list[int]] = {}
+    for i, row in enumerate(table.rows):
+        by_question.setdefault((_question_key(row.get("question")), str(row.get("system", ""))),
+                               []).append(i)
+    systems = {str(row.get("system", "")) for row in table.rows}
+    matched = 0
+    for v in verdicts:
+        candidates = [i for i, row in enumerate(table.rows)
+                      if row.get("comparison_id") == v["id"]] if v["id"] in by_id else []
+        if len(candidates) > 1:  # one id per question: pick the judged pipeline
+            candidates = [i for i in candidates if table.rows[i].get("system") == v["pipeline"]]
+        if not candidates:
+            system = v["pipeline"] if v["pipeline"] in systems else ""
+            candidates = by_question.get((_question_key(v["question"]), system), [])
+        for i in candidates[:1]:
+            table.rows[i].update(judge_verdict=v["verdict"], judge_reasons=v["reasons"],
+                                 judge_cost=v["cost"], judge_latency=v["latency"],
+                                 judge_model=v["model"], judge_note=v["note"])
+            matched += 1
+    table.match["judge"] = {"records": len(verdicts), "matched": matched,
+                            "model": next((v["model"] for v in verdicts if v["model"]), ""),
+                            "pipeline": verdicts[0]["pipeline"] if verdicts else ""}
+    extra = ["judge_verdict", "judge_reasons", "judge_cost", "judge_latency", "judge_model"]
+    table.columns = [c for c in table.columns if c not in extra] + extra
 
 
 def answer_columns(columns: Sequence[str]) -> dict[str, str]:
