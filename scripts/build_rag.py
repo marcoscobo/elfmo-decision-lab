@@ -32,7 +32,7 @@ FORMATS = {'.pdf', '.md', '.json', '.bdf', '.f06'}
 EXCLUDED_DIRECTORIES = {
     'answer_key', 'answer_keys', 'answer-key', 'answer-keys',
     'answers', 'expected_answers', 'expected-answers',
-    'golden', 'golden_answers', 'golden-answers',
+    'golden', 'goldens', 'golden_datasets', 'golden-datasets', 'golden_answers', 'golden-answers',
     'evaluator', 'evaluators', 'evaluation', 'tools',
     '.git', 'node_modules', '__pycache__',
 }

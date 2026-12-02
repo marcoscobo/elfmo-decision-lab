@@ -1,5 +1,5 @@
 import { answerSchema, type RunInput, type Usage } from "../types";
-import { GENERATION_PROMPT, SUFFICIENCY_QUESTIONS, VERIFICATION_QUESTIONS, ProviderError, decisionInput, generationInput, verificationInput, type Provider } from "../provider";
+import { GENERATION_PROMPT, SUFFICIENCY_QUESTIONS, VERIFICATION_QUESTIONS, GOLDEN_QUESTIONS, goldenInput, ProviderError, decisionInput, generationInput, verificationInput, type Provider } from "../provider";
 
 const endpoint = "https://generativelanguage.googleapis.com/v1beta";
 type RecordValue = Record<string, unknown>;
@@ -73,7 +73,7 @@ export function createGeminiProvider(key: string, input: RunInput, signal: Abort
     if (!response.ok) throw failure("UPSTREAM_ERROR", raw, decision ? decisionUsage(raw) : generationUsage(raw), decision ? input.decisionModel : input.generationModel, undefined, response.status);
     return raw;
   }
-  async function decisions(text: string, questions: typeof SUFFICIENCY_QUESTIONS | typeof VERIFICATION_QUESTIONS) {
+  async function decisions(text: string, questions: typeof SUFFICIENCY_QUESTIONS | typeof VERIFICATION_QUESTIONS | typeof GOLDEN_QUESTIONS) {
     return post(`${endpoint}/decisions`, {
       model: input.decisionModel,
       input: text,
@@ -112,6 +112,10 @@ export function createGeminiProvider(key: string, input: RunInput, signal: Abort
     },
     async verify(query, passages, answer) {
       const { values, ...result } = parseDecision(await decisions(verificationInput(query, passages, answer), VERIFICATION_QUESTIONS), ["grounded", "complete", "useful"] as const, input.decisionModel);
+      return { ...result, ...values };
+    },
+    async judgeGolden(query, referenceAnswer, candidate) {
+      const { values, ...result } = parseDecision(await decisions(goldenInput(query, referenceAnswer, candidate), GOLDEN_QUESTIONS), ["correct", "complete", "noContradiction"] as const, input.decisionModel);
       return { ...result, ...values };
     },
   };

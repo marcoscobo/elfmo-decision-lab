@@ -8,7 +8,7 @@ The app, diagrams and reports are in English. Live calls support **OpenAI, Anthr
 - [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
 - [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
-The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop, HTML reports and multi-provider support in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
+The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop, HTML reports, multi-provider support and golden evaluation in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
 
 ## Start with your consortium datasets
 
@@ -137,6 +137,41 @@ The standalone HTML report works offline and needs no external scripts, fonts or
 
 A cancelled or failed suite can export the comparisons already received and is explicitly marked partial. An in-flight request whose response never arrives cannot be reconstructed by the browser. Results and the last suite stay in tab memory; download before reloading. Reports contain dataset text, so treat them with the same access restrictions as the source documents. **API keys are never included in exports.**
 
+## Evaluate a golden dataset
+
+Put authorised evaluation files in a dedicated `Goldens` directory immediately inside `DATASETS_PATH`, then restart the container. A path pointing directly to `Goldens` is also supported for building the evaluation archive. Nested benchmark answer keys, such as a simulator's own `golden` folder, are not automatically imported as evaluation datasets.
+
+```text
+consortium-datasets/
+  ...source documents...
+  Goldens/
+    building-evaluation.csv
+    manual-evaluation.csv
+```
+
+CSV files need `question` and `answer` columns. JSON/JSONL support `question` and `answer` or `referenceAnswer`; JSON can be an array or `{ "name": "My evaluation", "questions": [...] }`. Existing `generated_answer` and `binary_label` columns are ignored: outputs and judgments are produced by the current run. Each valid file becomes a separately selectable dataset with stable IDs, its own revision and question count. Private golden files and generated archives must stay outside Git.
+
+The container automatically builds `data/golden-datasets.json.gz` beside the RAG index. For development without Docker, run:
+
+```sh
+python3 scripts/build_golden.py /absolute/path/to/consortium-datasets --output data --ensure
+```
+
+In **Compare RAG**, the quick example suite remains available. Under **Golden dataset evaluation**, select a dataset, switch to **Live comparison**, and choose **Run selected golden dataset**. It uses the current provider, models, N limits, token budget and threshold. No manually entered question or reference is needed. The supplied building dataset initially contains 59 questions; additional files are discovered automatically.
+
+For every golden question:
+
+1. Run large and adaptive RAG normally. **Reference answers and evaluation labels never enter retrieval, generation, sufficiency checks or adaptive answer verification.** The RAG indexer excludes `Goldens`, `golden_datasets` and `golden-datasets` in addition to other evaluation folders.
+2. After both methods finish, independently compare each published answer with the private reference using the selected decision service. Judge correctness, completeness and absence of contradictions. Equivalent wording is allowed; this is reference agreement, not exact string matching or independently proven accuracy.
+3. Count up to two extra judging calls per question. Anthropic judge output is billable; native decision output is not. Keep evaluation tokens/cost separate from both RAG strategy ledgers and include them in the overall benchmark spend.
+4. Show reference checks for both methods. **Quality-qualified savings** require both answers to pass all three criteria at the configured threshold with complete usage. A cheaper rejected answer does not count as equivalent savings.
+
+In **Test results**, choose **Download golden HTML report**. It includes the selected dataset/revision, every question and reference, both answers and criterion scores, all attempts, complete chunks, tokens, RAG costs, separate evaluation costs and quality-qualified aggregate savings. Original A/B answer-pair statistics are marked ungraded. The report works offline and contains private reference/source text; share it accordingly.
+
+The suite runs sequentially. You may cancel and download received results as a partial report, including when no case completed. An in-flight response that never arrives cannot be reconstructed, so its usage may be missing. Keep the tab open and download before reloading or replacing the last golden run. Dataset revision changes stop further requests rather than silently mixing references.
+
+On Vercel, supply **both encrypted files**, `data/rag-index.enc` and `data/golden-datasets.enc`, using the matching server-only `RAG_INDEX_KEY`. `npm run corpus:encrypt -- /secure/outside/path/corpus-key` encrypts both local archives when present. Never upload their `.json.gz` sources, manifest files, original evaluation files or key files. The golden catalog endpoint returns dataset metadata and questions without reference answers; references are returned only with completed golden evaluations and remain behind deployment authentication.
+
 ## Measuring the full cost
 
 | Measurement | Definition |
@@ -200,6 +235,7 @@ On Vercel the server requires encryption and does not fall back to plaintext. Th
 ```sh
 npm test
 python3 tests/indexer.test.py
+python3 tests/golden_indexer.test.py
 npm run typecheck
 npm run build
 ```

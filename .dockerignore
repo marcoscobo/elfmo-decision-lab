@@ -14,6 +14,7 @@
 !src/**/*.svg
 !scripts/
 !scripts/build_rag.py
+!scripts/build_golden.py
 !scripts/start-container.sh
 !data/
 !data/README.md

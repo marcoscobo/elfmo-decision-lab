@@ -20,6 +20,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm test
       - run: python3 tests/indexer.test.py
+      - run: python3 tests/golden_indexer.test.py
       - run: npm run typecheck
       - run: npm run build
       - name: Verify container startup from a dataset path

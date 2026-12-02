@@ -9,6 +9,14 @@ if (!rel.startsWith("..") && !isAbsolute(rel)) throw Error("The key file must be
 const key = existsSync(keyFile) ? Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex") : randomBytes(32);
 if (key.length !== 32) throw Error("Invalid existing key file.");
 if (!existsSync(keyFile)) writeFileSync(keyFile, key.toString("hex"), { mode: 0o600, flag: "wx" });
-const encrypted = sealCorpus(readFileSync("data/rag-index.json.gz"), key);
-writeFileSync("data/rag-index.enc", encrypted);
-console.log(JSON.stringify({ file: "data/rag-index.enc", size: encrypted.length, sha: createHash("sha1").update(encrypted).digest("hex") }));
+const files = ["rag-index", "golden-datasets"].flatMap(name => {
+  const source = `data/${name}.json.gz`;
+  if (!existsSync(source)) {
+    if (name === "rag-index") throw Error("Build the document index before encrypting it.");
+    return [];
+  }
+  const encrypted = sealCorpus(readFileSync(source), key), file = `data/${name}.enc`;
+  writeFileSync(file, encrypted, { mode: 0o600 });
+  return [{ file, size: encrypted.length, sha: createHash("sha1").update(encrypted).digest("hex") }];
+});
+console.log(JSON.stringify({ files }));

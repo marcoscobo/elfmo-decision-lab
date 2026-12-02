@@ -20,7 +20,7 @@ RUN apk add --no-cache python3 poppler-utils \
     && mkdir -p /app/data && chown app:app /app/data
 COPY --from=builder --chown=app:app /app/.next/standalone ./
 COPY --from=builder --chown=app:app /app/.next/static ./.next/static
-COPY --chown=app:app scripts/build_rag.py scripts/start-container.sh ./scripts/
+COPY --chown=app:app scripts/build_rag.py scripts/build_golden.py scripts/start-container.sh ./scripts/
 USER app
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10m --retries=3 CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

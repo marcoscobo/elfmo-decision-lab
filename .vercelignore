@@ -1,0 +1,17 @@
+# Upload only application code and encrypted private bundles.
+# This overrides the Git ignore rules for the two authorised encrypted files.
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!next-env.d.ts
+!next.config.ts
+!src/
+!src/**/
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css
+!src/**/*.svg
+!data/
+!data/rag-index.enc
+!data/golden-datasets.enc
