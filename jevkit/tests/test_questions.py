@@ -26,6 +26,7 @@ def parse(question: Question, raw: Any, threshold: float = SURE) -> Answer:
 
 # -- validation -----------------------------------------------------------------
 
+
 def test_text_is_stripped() -> None:
     assert Question.yesno("  Is it open?  \n").text == "Is it open?"
 
@@ -83,19 +84,24 @@ def test_kind_accepts_plain_strings() -> None:
 
 # -- option keys ----------------------------------------------------------------
 
+
 def test_option_keys_are_slugs() -> None:
-    question = Question.choice("Which?", ["Load-bearing", "Non load-bearing (partition)",
-                                          "C35/45 XC4"], allow_not_stated=False)
+    question = Question.choice(
+        "Which?",
+        ["Load-bearing", "Non load-bearing (partition)", "Finish/Beta"],
+        allow_not_stated=False,
+    )
     assert question.option_keys() == {
         "load_bearing": "Load-bearing",
         "non_load_bearing_partition": "Non load-bearing (partition)",
-        "c35_45_xc4": "C35/45 XC4",
+        "finish_beta": "Finish/Beta",
     }
 
 
 def test_option_keys_starting_with_a_digit_get_a_prefix() -> None:
-    keys = Question.choice("Which ID?", ["9435", "20", "83742275"],
-                           allow_not_stated=False).option_keys()
+    keys = Question.choice(
+        "Which ID?", ["9435", "20", "83742275"], allow_not_stated=False
+    ).option_keys()
     assert list(keys) == ["o_9435", "o_20", "o_83742275"]
     assert all(not k[0].isdigit() for k in keys)
 
@@ -130,8 +136,18 @@ def test_allow_not_stated_adds_an_option() -> None:
     assert NOT_STATED_KEY not in keys
 
 
-@pytest.mark.parametrize("label", ["Not stated", "Not stated on the sheet", "NOT STATED.",
-                                   "not-stated", "Not mentioned", "Not specified", "not given"])
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Not stated",
+        "Not stated on the sheet",
+        "NOT STATED.",
+        "not-stated",
+        "Not mentioned",
+        "Not specified",
+        "not given",
+    ],
+)
 @pytest.mark.parametrize("allow", [True, False])
 def test_users_not_stated_option_takes_the_not_stated_key(label: str, allow: bool) -> None:
     keys = Question.choice("Which?", ["Red", label, "Blue"], allow_not_stated=allow).option_keys()
@@ -148,8 +164,9 @@ def test_only_the_first_not_stated_option_takes_the_key() -> None:
 
 
 def test_similar_but_different_labels_are_not_not_stated() -> None:
-    keys = Question.choice("Which?", ["Stated", "Not applicable", "Not stated yet maybe"],
-                           allow_not_stated=False).option_keys()
+    keys = Question.choice(
+        "Which?", ["Stated", "Not applicable", "Not stated yet maybe"], allow_not_stated=False
+    ).option_keys()
     assert NOT_STATED_KEY not in keys
 
 
@@ -160,30 +177,42 @@ def test_scale_levels_never_become_not_stated() -> None:
 
 # -- wire format ----------------------------------------------------------------
 
+
 def test_payloads() -> None:
     assert Question.yesno("Open?").to_payload() == {"type": "noul", "instructions": "Open?"}
     assert Question.locate("Find the title").to_payload() == {
-        "type": "box", "instructions": "Find the title"}
+        "type": "box",
+        "instructions": "Find the title",
+    }
     assert Question.scale("Warm?", ["cold", "mild", "warm"]).to_payload() == {
-        "type": "score", "instructions": "Warm?", "criteria": ["cold", "mild", "warm"]}
+        "type": "score",
+        "instructions": "Warm?",
+        "criteria": ["cold", "mild", "warm"],
+    }
     assert Question.choice("Colour?", ["Red", "Blue"]).to_payload() == {
-        "type": "choice", "instructions": "Colour?",
-        "criteria": {"red": "Red", "blue": "Blue", NOT_STATED_KEY: NOT_STATED_LABEL}}
+        "type": "choice",
+        "instructions": "Colour?",
+        "criteria": {"red": "Red", "blue": "Blue", NOT_STATED_KEY: NOT_STATED_LABEL},
+    }
 
 
 # -- parse_answer: yes/no -------------------------------------------------------
 
-@pytest.mark.parametrize(("noul", "label", "certainty", "sure"), [
-    (0.97, "Yes", 0.97, True),
-    (0.03, "No", 0.97, True),
-    (0.5, "Yes", 0.5, False),
-    (0.7, "Yes", 0.7, False),
-    (0.2, "No", 0.8, False),
-    (1.0, "Yes", 1.0, True),
-    ("0.95", "Yes", 0.95, True),  # numbers as strings are accepted
-    (1.7, "Yes", 1.0, True),  # clipped into 0..1
-    (-0.4, "No", 1.0, True),
-])
+
+@pytest.mark.parametrize(
+    ("noul", "label", "certainty", "sure"),
+    [
+        (0.97, "Yes", 0.97, True),
+        (0.03, "No", 0.97, True),
+        (0.5, "Yes", 0.5, False),
+        (0.7, "Yes", 0.7, False),
+        (0.2, "No", 0.8, False),
+        (1.0, "Yes", 1.0, True),
+        ("0.95", "Yes", 0.95, True),  # numbers as strings are accepted
+        (1.7, "Yes", 1.0, True),  # clipped into 0..1
+        (-0.4, "No", 1.0, True),
+    ],
+)
 def test_yesno(noul: Any, label: str, certainty: float, sure: bool) -> None:
     answer = parse(Question.yesno("Open?"), {"noul": noul})
     assert answer.kind is QuestionKind.YESNO
@@ -194,8 +223,19 @@ def test_yesno(noul: Any, label: str, certainty: float, sure: bool) -> None:
     assert answer.raw == {"noul": noul}
 
 
-@pytest.mark.parametrize("raw", [{}, {"noul": None}, {"noul": "maybe"}, {"noul": [0.9]},
-                                 {"noul": float("nan")}, {"noul": float("inf")}, None, "junk"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"noul": None},
+        {"noul": "maybe"},
+        {"noul": [0.9]},
+        {"noul": float("nan")},
+        {"noul": float("inf")},
+        None,
+        "junk",
+    ],
+)
 def test_yesno_without_a_usable_probability_is_unsure(raw: Any) -> None:
     answer = parse(Question.yesno("Open?"), raw)
     assert answer.sure is False
@@ -222,8 +262,11 @@ CHOICE = Question.choice("Which building permit ID?", ["9435", "20", "Not stated
 
 
 def test_choice_maps_keys_back_to_labels() -> None:
-    raw = {"choice": "o_20", "confidence": 0.93,
-           "probabilities": {"o_9435": 0.04, "o_20": 0.93, NOT_STATED_KEY: 0.03}}
+    raw = {
+        "choice": "o_20",
+        "confidence": 0.93,
+        "probabilities": {"o_9435": 0.04, "o_20": 0.93, NOT_STATED_KEY: 0.03},
+    }
     answer = parse(CHOICE, raw)
     assert answer.label == answer.choice == "20"
     assert answer.certainty == pytest.approx(0.93)
@@ -233,8 +276,11 @@ def test_choice_maps_keys_back_to_labels() -> None:
 
 
 def test_choice_not_stated() -> None:
-    raw = {"choice": NOT_STATED_KEY, "confidence": 0.96,
-           "probabilities": {"o_9435": 0.02, "o_20": 0.02, NOT_STATED_KEY: 0.96}}
+    raw = {
+        "choice": NOT_STATED_KEY,
+        "confidence": 0.96,
+        "probabilities": {"o_9435": 0.02, "o_20": 0.02, NOT_STATED_KEY: 0.96},
+    }
     answer = parse(CHOICE, raw)
     assert answer.not_stated is True
     assert answer.label == "Not stated on the sheet"
@@ -269,8 +315,17 @@ def test_choice_fallback_to_not_stated_sets_the_flag() -> None:
     assert answer.not_stated is True
 
 
-@pytest.mark.parametrize("raw", [{}, {"choice": None}, {"choice": 5, "probabilities": [0.5]},
-                                 {"probabilities": "high"}, {"confidence": "very"}, None])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"choice": None},
+        {"choice": 5, "probabilities": [0.5]},
+        {"probabilities": "high"},
+        {"confidence": "very"},
+        None,
+    ],
+)
 def test_choice_malformed_answers_do_not_crash_and_are_unsure(raw: Any) -> None:
     answer = parse(CHOICE, raw)
     assert answer.label in CHOICE.options
@@ -292,10 +347,18 @@ def test_choice_probabilities_are_clipped() -> None:
 SCALE = Question.scale("How warm is it?", ["cold", "cool", "mild", "warm"])
 
 
-@pytest.mark.parametrize(("score", "level"), [
-    (0, "cold"), (1.4, "cool"), (1.6, "mild"), (3, "warm"), (7.5, "warm"), (-2, "cold"),
-    ("2", "mild"),
-])
+@pytest.mark.parametrize(
+    ("score", "level"),
+    [
+        (0, "cold"),
+        (1.4, "cool"),
+        (1.6, "mild"),
+        (3, "warm"),
+        (7.5, "warm"),
+        (-2, "cold"),
+        ("2", "mild"),
+    ],
+)
 def test_scale_score_to_level(score: Any, level: str) -> None:
     answer = parse(SCALE, {"score": score, "confidence": 0.95})
     assert answer.label == answer.level == level
@@ -327,7 +390,7 @@ def test_scale_malformed_answers_are_unsure(raw: Any) -> None:
 
 # -- parse_answer: locate -------------------------------------------------------
 
-LOCATE = Question.locate("Locate the sound insulation requirement")
+LOCATE = Question.locate("Locate the noise rating requirement")
 
 
 def test_locate_box() -> None:
@@ -337,7 +400,11 @@ def test_locate_box() -> None:
     assert answer.sure is True
     assert answer.box is not None
     assert (answer.box.left, answer.box.top, answer.box.right, answer.box.bottom) == (
-        0.1, 0.9, 0.6, 0.95)
+        0.1,
+        0.9,
+        0.6,
+        0.95,
+    )
 
 
 def test_locate_low_confidence() -> None:
@@ -354,13 +421,19 @@ def test_locate_coordinates_are_clipped() -> None:
     assert (box.left, box.top, box.right, box.bottom) == (0.0, 0.5, 1.0, 0.7)
 
 
-@pytest.mark.parametrize("box", [{"left": 0.1}, {"left": 0.1, "top": 0.2, "right": 0.3},
-                                 {"left": 0.1, "top": 0.2, "right": "far", "bottom": 0.4},
-                                 {"left": -0.2, "top": "0.5", "right": 1.4, "bottom": None},
-                                 {"left": float("nan"), "top": 0.2, "right": 0.3, "bottom": 0.4},
-                                 {"left": 0.1, "top": 0.2, "right": float("inf"), "bottom": 0.4},
-                                 {"left": 0.3, "top": 0.2, "right": 0.3, "bottom": 0.4},
-                                 {"left": 0.1, "top": 0.5, "right": 0.3, "bottom": 0.4}])
+@pytest.mark.parametrize(
+    "box",
+    [
+        {"left": 0.1},
+        {"left": 0.1, "top": 0.2, "right": 0.3},
+        {"left": 0.1, "top": 0.2, "right": "far", "bottom": 0.4},
+        {"left": -0.2, "top": "0.5", "right": 1.4, "bottom": None},
+        {"left": float("nan"), "top": 0.2, "right": 0.3, "bottom": 0.4},
+        {"left": 0.1, "top": 0.2, "right": float("inf"), "bottom": 0.4},
+        {"left": 0.3, "top": 0.2, "right": 0.3, "bottom": 0.4},
+        {"left": 0.1, "top": 0.5, "right": 0.3, "bottom": 0.4},
+    ],
+)
 def test_locate_with_an_unusable_box_has_no_box(box: dict[str, Any]) -> None:
     # An unusable box is dropped (None, null in the web API), so no UI draws a phantom box.
     answer = parse(LOCATE, {"box": box, "confidence": 0.95})
@@ -377,9 +450,16 @@ def test_locate_unsure_but_usable_box_is_kept() -> None:
     assert answer.label == "Not found clearly"
 
 
-@pytest.mark.parametrize("raw", [{}, {"confidence": 0.99}, {"box": [0.1, 0.2, 0.3, 0.4],
-                                                            "confidence": 0.99},
-                                 {"box": None, "confidence": 0.99}, None])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {},
+        {"confidence": 0.99},
+        {"box": [0.1, 0.2, 0.3, 0.4], "confidence": 0.99},
+        {"box": None, "confidence": 0.99},
+        None,
+    ],
+)
 def test_locate_without_a_box_is_not_found(raw: Any) -> None:
     answer = parse(LOCATE, raw)
     assert answer.box is None

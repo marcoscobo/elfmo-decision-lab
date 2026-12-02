@@ -28,7 +28,7 @@ async def test_live_yes_no() -> None:
 
 
 async def test_live_choice_and_scale_in_one_request() -> None:
-    state = {"note": "The partition wall is painted blue. The room is very warm."}
+    state = {"note": "The equipment panel is painted blue. The room is very warm."}
     questions = {
         "colour": Question.choice("What colour is the wall?", ["Red", "Blue", "Green"]),
         "warmth": Question.scale("How warm is the room?", ["cold", "mild", "warm"]),
@@ -45,8 +45,8 @@ async def test_live_choice_and_scale_in_one_request() -> None:
 async def test_live_not_stated_and_key_info() -> None:
     async with JevClient(Settings.from_env()) as jev:
         answer, _ = await jev.ask(
-            "Sheet VS4: partition wall. Sound insulation requirement: ? dB.",
-            Question.choice("What is the sound insulation requirement?", ["35 dB", "44 dB"]))
+            "Sheet F4: equipment panel. Sound insulation requirement: ? dB.",
+            Question.choice("What is the noise rating requirement?", ["38 dB", "47 dB"]))
         info = await jev.key_info()  # free: reads the key's credit
         assert jev.total_usage.cost < BUDGET
     assert answer.not_stated is True

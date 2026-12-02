@@ -157,24 +157,24 @@ def inspect_clients(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Respo
 
 
 async def test_inspect_reference_correct(inspect_clients: Callable[[Responder], Clients]) -> None:
-    clients = inspect_clients(by_answer({"300 mm": 0.96}))
-    score = await jev_scorer()(task_state("Stud spacing?", "300 mm"), Target("c/c 300"))
+    clients = inspect_clients(by_answer({"420 mm": 0.96}))
+    score = await jev_scorer()(task_state("Support spacing?", "420 mm"), Target("c/c 420"))
     assert score.value == CORRECT
-    assert score.answer == "300 mm"
+    assert score.answer == "420 mm"
     assert score.explanation == "Jev is 96% sure the answer matches the reference."
     assert score.metadata == {"verdict": "pass", "p_pass": 0.96, "certainty": 0.96,
                               "needs_review": False, "cost_usd": pytest.approx(0.0001)}
-    assert clients.states == [{"question": "Stud spacing?", "agent_answer": "300 mm",
-                               "reference_answer": "c/c 300"}]
+    assert clients.states == [{"question": "Support spacing?", "agent_answer": "420 mm",
+                               "reference_answer": "c/c 420"}]
 
 
 async def test_inspect_reference_incorrect_and_unsure(
         inspect_clients: Callable[[Responder], Clients]) -> None:
-    inspect_clients(by_answer({"25 years": 0.02, "maybe 50": 0.7}))
+    inspect_clients(by_answer({"9 years": 0.02, "maybe 50": 0.7}))
     scorer = jev_scorer()
-    wrong = await scorer(task_state("Service life?", "25 years"), Target("50 years"))
+    wrong = await scorer(task_state("Service life?", "9 years"), Target("18 years"))
     assert wrong.value == INCORRECT and wrong.metadata["verdict"] == "fail"
-    unsure = await scorer(task_state("Service life?", "maybe 50"), Target("50 years"))
+    unsure = await scorer(task_state("Service life?", "maybe 50"), Target("18 years"))
     assert unsure.value == CORRECT  # best guess is kept ...
     assert unsure.metadata["verdict"] == "unsure" and unsure.metadata["needs_review"]  # ... flagged
 
@@ -182,26 +182,26 @@ async def test_inspect_reference_incorrect_and_unsure(
 async def test_inspect_multiple_targets_and_context(
         inspect_clients: Callable[[Responder], Clients]) -> None:
     def respond(state: Any, q: Mapping[str, Any]) -> dict[str, Any]:
-        return {"noul": {"300 mm": 0.95, "c/c 300": 0.4}.get(state["reference_answer"], 0.1)
+        return {"noul": {"420 mm": 0.95, "c/c 420": 0.4}.get(state["reference_answer"], 0.1)
                 if "reference_answer" in state else 0.97}
 
     clients = inspect_clients(respond)
     scorer = jev_scorer()
-    score = await scorer(task_state("Q?", "a"), Target(["c/c 300", "300 mm", " ", "300 mm"]))
+    score = await scorer(task_state("Q?", "a"), Target(["c/c 420", "420 mm", " ", "420 mm"]))
     # Each distinct alternative is graded on its own; the best match decides.
-    assert sorted(s["reference_answer"] for s in clients.states) == ["300 mm", "c/c 300"]
+    assert sorted(s["reference_answer"] for s in clients.states) == ["420 mm", "c/c 420"]
     assert score.value == CORRECT and score.metadata["verdict"] == "pass"
     assert score.metadata["p_pass"] == 0.95
     assert score.metadata["cost_usd"] == pytest.approx(0.0002)  # both requests counted
     wrong = await scorer(task_state("Q?", "b"), Target(["x", "y"]))
     assert wrong.value == INCORRECT and wrong.metadata["verdict"] == "fail"
-    await scorer(task_state("Q?", "a", {"context": "Studs c/c 300."}), Target(""))
+    await scorer(task_state("Q?", "a", {"context": "Studs c/c 420."}), Target(""))
     assert clients.states[-1] == {"question": "Q?", "agent_answer": "a",
-                                  "source_material": "Studs c/c 300."}
+                                  "source_material": "Studs c/c 420."}
     # Retrieved passages as a list (common in RAG datasets) are joined, not ignored.
-    await scorer(task_state("Q?", "a", {"context": ["Studs c/c 300.", "Boards 13 mm."]}),
+    await scorer(task_state("Q?", "a", {"context": ["Studs c/c 420.", "Boards 13 mm."]}),
                  Target(""))
-    assert clients.states[-1]["source_material"] == "Studs c/c 300.\n\nBoards 13 mm."
+    assert clients.states[-1]["source_material"] == "Studs c/c 420.\n\nBoards 13 mm."
 
 
 async def test_inspect_reference_needs_target_or_context(
@@ -218,11 +218,11 @@ async def test_inspect_rubric_mode(inspect_clients: Callable[[Responder], Client
 
     clients = inspect_clients(respond)
     scorer = jev_scorer(mode="rubric", criteria={"cites": "Names the sheet."})
-    passed = await scorer(task_state("Summarise.", "Sheet AP1b: radon."), Target(""))
+    passed = await scorer(task_state("Summarise.", "Sheet K1b: sensor calibration."), Target(""))
     assert passed.value == CORRECT
     assert passed.metadata["score"] == 1.0
     assert passed.metadata["criteria"]["cites"]["verdict"] == "pass"
-    assert clients.states[-1] == {"task": "Summarise.", "output": "Sheet AP1b: radon."}
+    assert clients.states[-1] == {"task": "Summarise.", "output": "Sheet K1b: sensor calibration."}
     failed = await scorer(task_state("Summarise.", "Säteily.",
                                      {"criteria": {"english": "Is in English."}}), Target(""))
     assert failed.value == INCORRECT
@@ -245,9 +245,9 @@ async def test_inspect_rubric_needs_criteria(
 async def test_inspect_scorer_recreated_from_log_options(
         inspect_clients: Callable[[Responder], Clients]) -> None:
     """`inspect score` calls jev_scorer(**logged options); settings were logged as "Settings"."""
-    clients = inspect_clients(by_answer({"300 mm": 0.96}))
+    clients = inspect_clients(by_answer({"420 mm": 0.96}))
     scorer = jev_scorer(mode="reference", criteria=None, settings="Settings")  # type: ignore[arg-type]
-    score = await scorer(task_state("Stud spacing?", "300 mm"), Target("c/c 300"))
+    score = await scorer(task_state("Support spacing?", "420 mm"), Target("c/c 420"))
     assert score.value == CORRECT
     assert isinstance(clients.made[0].settings, Settings)
 
@@ -264,15 +264,15 @@ def test_inspect_eval_end_to_end(tmp_path: Path,
     from inspect_ai.model import get_model
     from inspect_ai.solver import generate
 
-    replies = {"Q1": "300 mm", "Q2": "25 years", "Q3": "yes"}
-    clients = inspect_clients(by_answer({"300 mm": 0.95, "25 years": 0.03, "yes": 0.98}))
+    replies = {"Q1": "420 mm", "Q2": "9 years", "Q3": "yes"}
+    clients = inspect_clients(by_answer({"420 mm": 0.95, "9 years": 0.03, "yes": 0.98}))
 
     def agent(messages: list[Any], *_: Any) -> ModelOutput:
         question = next(m.text for m in reversed(messages) if m.role == "user")
         return ModelOutput.from_content("mockllm/model", replies[question])
 
-    task = Task(dataset=[Sample(input="Q1", target="c/c 300"),
-                         Sample(input="Q2", target="50 years"),
+    task = Task(dataset=[Sample(input="Q1", target="c/c 420"),
+                         Sample(input="Q2", target="18 years"),
                          Sample(input="Q3", target="Yes")],
                 solver=generate(),
                 scorer=jev_scorer(settings=Settings(api_key=SECRET)),
@@ -429,11 +429,11 @@ def mlflow_clients(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Respon
 
 
 def test_mlflow_scorer_feedback(mlflow_clients: Callable[[Responder], Clients]) -> None:
-    clients = mlflow_clients(by_answer({"300 mm apart": 0.96}))
+    clients = mlflow_clients(by_answer({"420 mm apart": 0.96}))
     scorer = jev_mlflow_scorer(settings=Settings(api_key=KEY, model="typesafe/jev-test"))
     assert scorer.name == "jev_correctness"
-    feedback = scorer(inputs={"question": "Stud spacing?"}, outputs="300 mm apart",
-                      expectations={"expected_response": "c/c 300"})
+    feedback = scorer(inputs={"question": "Support spacing?"}, outputs="420 mm apart",
+                      expectations={"expected_response": "c/c 420"})
     assert isinstance(feedback, Feedback)
     assert feedback.value is True
     assert feedback.rationale == "Jev is 96% sure the answer matches the reference."
@@ -441,8 +441,8 @@ def test_mlflow_scorer_feedback(mlflow_clients: Callable[[Responder], Clients]) 
                                  "needs_review": "false", "cost_usd": "0.000100"}
     assert feedback.source.source_type == "LLM_JUDGE"
     assert feedback.source.source_id == "openrouter:/typesafe/jev-test"
-    assert clients.states == [{"question": "Stud spacing?", "agent_answer": "300 mm apart",
-                               "reference_answer": "c/c 300"}]
+    assert clients.states == [{"question": "Support spacing?", "agent_answer": "420 mm apart",
+                               "reference_answer": "c/c 420"}]
 
 
 def test_mlflow_scorer_inputs_shapes(mlflow_clients: Callable[[Responder], Clients]) -> None:

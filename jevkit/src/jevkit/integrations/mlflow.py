@@ -13,9 +13,9 @@ MLflow UI.
     import mlflow
     from jevkit.integrations.mlflow import jev_mlflow_scorer
 
-    data = [{"inputs": {"question": "Stud spacing of VS1?"},
-             "outputs": "300 mm centre to centre",
-             "expectations": {"expected_response": "c/c 300"}}]
+    data = [{"inputs": {"question": "Support spacing of F1?"},
+             "outputs": "420 mm centre to centre",
+             "expectations": {"expected_response": "c/c 420"}}]
     mlflow.genai.evaluate(data=data, scorers=[jev_mlflow_scorer()])
 
 Where runs go: MLflow 3 (checked with 3.18) tracks into ``sqlite:///mlflow.db``

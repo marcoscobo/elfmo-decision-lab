@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import SYNTHETIC_PDF
 
 import jevkit.judge as judge_module
 from jevkit.client import Decision, JevClient, Usage
@@ -44,7 +45,8 @@ from jevkit.judge import (
 
 TESTS = Path(__file__).parent
 CASES = TESTS / "data" / "judge_cases.json"
-R_Y001 = TESTS / "fixtures" / "r_y001.pdf"
+
+SYNTHETIC_MANUAL = SYNTHETIC_PDF
 KEY = "sk-or-v1-test0000000000000000000000000000000000000000000000000000"
 
 #: (state, wire question payload) -> raw Jev answer
@@ -77,40 +79,55 @@ def pick(key: str, confidence: float) -> Responder:
     def respond(state: Any, q: Mapping[str, Any]) -> dict[str, Any]:
         keys = list(q["criteria"])
         rest = (1 - confidence) / (len(keys) - 1)
-        return {"choice": key, "confidence": confidence,
-                "probabilities": {k: confidence if k == key else rest for k in keys}}
+        return {
+            "choice": key,
+            "confidence": confidence,
+            "probabilities": {k: confidence if k == key else rest for k in keys},
+        }
+
     return respond
 
 
 # -- grade_answer ------------------------------------------------------------------
 
+
 async def test_grade_answer_reference_pass() -> None:
     jev = ScriptedJev(yes(0.97))
-    verdict = await Judge(jev).grade_answer("Stud spacing?", "300 mm", reference="c/c 300")
+    verdict = await Judge(jev).grade_answer("Support spacing?", "420 mm", reference="c/c 420")
     assert verdict.verdict == "pass" and verdict.passed
     assert verdict.p_pass == 0.97 and verdict.certainty == 0.97
     assert not verdict.needs_review
     assert verdict.reason == "Jev is 97% sure the answer matches the reference."
     assert verdict.details["against"] == "reference"
     assert verdict.usage.requests == 1 and verdict.usage.cost == pytest.approx(0.0001)
-    (state, questions), = jev.requests
-    assert state == {"question": "Stud spacing?", "agent_answer": "300 mm",
-                     "reference_answer": "c/c 300"}
+    ((state, questions),) = jev.requests
+    assert state == {
+        "question": "Support spacing?",
+        "agent_answer": "420 mm",
+        "reference_answer": "c/c 420",
+    }
     (payload,) = questions.values()
     assert payload == {"type": "noul", "instructions": REFERENCE_QUESTION}
 
 
 async def test_grade_answer_reference_fail() -> None:
-    verdict = await Judge(ScriptedJev(yes(0.04))).grade_answer("Q?", "25 years", "50 years")
+    verdict = await Judge(ScriptedJev(yes(0.04))).grade_answer("Q?", "9 years", "18 years")
     assert verdict.verdict == "fail" and not verdict.passed
     assert verdict.certainty == 0.96 and verdict.p_pass == 0.04
     assert verdict.reason == "Jev is 96% sure the answer does not match the reference."
 
 
-@pytest.mark.parametrize(("p", "label", "passed"), [
-    (0.62, "unsure", True), (0.38, "unsure", False), (0.5, "unsure", True),
-    (0.9, "pass", True), (0.1, "fail", False), (0.8999, "unsure", True),
-])
+@pytest.mark.parametrize(
+    ("p", "label", "passed"),
+    [
+        (0.62, "unsure", True),
+        (0.38, "unsure", False),
+        (0.5, "unsure", True),
+        (0.9, "pass", True),
+        (0.1, "fail", False),
+        (0.8999, "unsure", True),
+    ],
+)
 async def test_grade_answer_threshold_mapping(p: float, label: str, passed: bool) -> None:
     verdict = await Judge(ScriptedJev(yes(p))).grade_answer("Q?", "a", reference="b")
     assert verdict.verdict == label
@@ -130,9 +147,12 @@ async def test_grade_answer_uses_configured_threshold() -> None:
 async def test_grade_answer_context_only() -> None:
     jev = ScriptedJev(yes(0.95))
     verdict = await Judge(jev).grade_answer("How many sheets?", "15", context="15 sheets.")
-    (state, questions), = jev.requests
-    assert state == {"question": "How many sheets?", "agent_answer": "15",
-                     "source_material": "15 sheets."}
+    ((state, questions),) = jev.requests
+    assert state == {
+        "question": "How many sheets?",
+        "agent_answer": "15",
+        "source_material": "15 sheets.",
+    }
     assert next(iter(questions.values()))["instructions"] == CONTEXT_QUESTION
     assert verdict.verdict == "pass"
     assert "supported by the source material" in verdict.reason
@@ -141,7 +161,7 @@ async def test_grade_answer_context_only() -> None:
 async def test_grade_answer_reference_and_context() -> None:
     jev = ScriptedJev(yes(0.95))
     await Judge(jev).grade_answer("Q?", "a", reference="b", context="ctx")
-    (state, questions), = jev.requests
+    ((state, questions),) = jev.requests
     assert set(state) == {"question", "agent_answer", "reference_answer", "source_material"}
     assert next(iter(questions.values()))["instructions"] == REFERENCE_QUESTION
 
@@ -153,8 +173,9 @@ async def test_grade_answer_without_question_omits_it() -> None:
 
 
 @pytest.mark.parametrize(("reference", "context"), [(None, None), ("  ", None), (None, "\n")])
-async def test_grade_answer_needs_reference_or_context(reference: str | None,
-                                                       context: str | None) -> None:
+async def test_grade_answer_needs_reference_or_context(
+    reference: str | None, context: str | None
+) -> None:
     jev = ScriptedJev(yes(0.9))
     with pytest.raises(ValueError, match="reference answer or source material") as info:
         await Judge(jev).grade_answer("Q?", "a", reference=reference, context=context)
@@ -165,16 +186,20 @@ async def test_grade_answer_needs_reference_or_context(reference: str | None,
 
 # -- check_claim --------------------------------------------------------------------
 
+
 async def test_check_claim_context_contradicted() -> None:
     jev = ScriptedJev(pick("contradicted", 0.94))
-    verdict = await Judge(jev).check_claim("Insulation is 300 mm.", context="Insulation 250 mm.")
-    (state, questions), = jev.requests
-    assert state == {"claim": "Insulation is 300 mm.", "source_material": "Insulation 250 mm."}
+    verdict = await Judge(jev).check_claim("Insulation is 420 mm.", context="Insulation 265 mm.")
+    ((state, questions),) = jev.requests
+    assert state == {"claim": "Insulation is 420 mm.", "source_material": "Insulation 265 mm."}
     (payload,) = questions.values()
     assert payload["type"] == "choice"
     assert payload["instructions"] == CLAIM_CONTEXT_QUESTION
-    assert payload["criteria"] == {"supported": "Supported", "contradicted": "Contradicted",
-                                   "not_stated": "Not stated in the material"}
+    assert payload["criteria"] == {
+        "supported": "Supported",
+        "contradicted": "Contradicted",
+        "not_stated": "Not stated in the material",
+    }
     assert verdict.verdict == "fail" and not verdict.passed
     assert verdict.details["label"] == "contradicted"
     assert verdict.details["probabilities"]["contradicted"] == 0.94
@@ -184,11 +209,13 @@ async def test_check_claim_context_contradicted() -> None:
 
 async def test_check_claim_supported_and_not_found() -> None:
     supported = await Judge(ScriptedJev(pick("supported", 0.97))).check_claim(
-        "Laps are 200 mm.", context="laps 200mm")
+        "Laps are 160 mm.", context="laps 160mm"
+    )
     assert supported.verdict == "pass" and supported.details["label"] == "supported"
     assert supported.p_pass == 0.97
     missing = await Judge(ScriptedJev(pick("not_stated", 0.92))).check_claim(
-        "Fire class REI60.", context="laps 200mm")
+        "Fire class RTest40.", context="laps 160mm"
+    )
     assert missing.verdict == "fail" and missing.details["label"] == "not_found"
     assert "does not say" in missing.reason
 
@@ -217,24 +244,26 @@ async def test_check_claim_rejects_both_and_empty() -> None:
 
 async def test_check_claim_collection_reports_evidence() -> None:
     pages = {
-        "roof.txt": "YP1 roof. Vapour barrier BH1, laps 200mm. Thermal insulation 250 mm.",
-        "walls.txt": "US1 steel-wool-steel panel wall. SERVICE LIFE REQUIREMENT: 50 years.",
-        "floors.txt": "AP1b pile-supported base floor. Radon content to be investigated.",
+        "roof.txt": "T1 roof. Vapour barrier M1, laps 160mm. Thermal insulation 265 mm.",
+        "walls.txt": "B1 test-composite equipment panel. SERVICE LIFE REQUIREMENT: 18 years.",
+        "floors.txt": "Fictional instruction K1 requires a pre-start sensor check.",
     }
-    collection = Collection.from_files([(n, t.encode()) for n, t in pages.items()],
-                                       name="drawings", settings=Settings())
+    collection = Collection.from_files(
+        [(n, t.encode()) for n, t in pages.items()], name="drawings", settings=Settings()
+    )
 
     def respond(state: Any, q: Mapping[str, Any]) -> dict[str, Any]:
         text = state if isinstance(state, str) else json.dumps(state)
         if q["type"] == "noul":  # relevance probe
-            return {"noul": 0.95 if "laps 200mm" in text else 0.05}
-        assert "Claim: YP1 vapour barrier laps are 200 mm." in q["instructions"]
-        assert "laps 200mm" in text  # the answer is read from the roof page
+            return {"noul": 0.95 if "laps 160mm" in text else 0.05}
+        assert "Claim: T1 vapour barrier laps are 160 mm." in q["instructions"]
+        assert "laps 160mm" in text  # the answer is read from the roof page
         return pick("supported", 0.96)(state, q)
 
     jev = ScriptedJev(respond)
-    verdict = await Judge(jev).check_claim("YP1 vapour barrier laps are 200 mm.",
-                                           collection=collection)
+    verdict = await Judge(jev).check_claim(
+        "T1 vapour barrier laps are 160 mm.", collection=collection
+    )
     assert verdict.verdict == "pass"
     assert verdict.details["label"] == "supported"
     assert verdict.details["against"] == "collection"
@@ -245,25 +274,30 @@ async def test_check_claim_collection_reports_evidence() -> None:
 
 
 async def test_check_claim_collection_tries_next_page_when_not_stated() -> None:
-    pages = {"a.txt": "Roof notes: general information only. " * 3,
-             "b.txt": "YP1 roof. Vapour barrier BH1, laps 200mm. " * 3}
-    collection = Collection.from_files([(n, t.encode()) for n, t in pages.items()],
-                                       settings=Settings())
+    pages = {
+        "a.txt": "Roof notes: general information only. " * 3,
+        "b.txt": "T1 roof. Vapour barrier M1, laps 160mm. " * 3,
+    }
+    collection = Collection.from_files(
+        [(n, t.encode()) for n, t in pages.items()], settings=Settings()
+    )
 
     def respond(state: Any, q: Mapping[str, Any]) -> dict[str, Any]:
         if q["type"] == "noul":
             return {"noul": 0.9 if "general information" in state else 0.6}
-        key = "supported" if "laps 200mm" in state else "not_stated"
+        key = "supported" if "laps 160mm" in state else "not_stated"
         return pick(key, 0.95)(state, q)
 
-    verdict = await Judge(ScriptedJev(respond)).check_claim("Laps are 200 mm.",
-                                                            collection=collection)
+    verdict = await Judge(ScriptedJev(respond)).check_claim(
+        "Laps are 160 mm.", collection=collection
+    )
     assert verdict.details["label"] == "supported"
     assert verdict.details["pages_tried"] == 2
     assert verdict.details["evidence"][0]["doc_name"] == "b.txt"
 
 
 # -- rubric ---------------------------------------------------------------------------
+
 
 async def test_rubric_batches_and_maps_names_back() -> None:
     probabilities = {"Names the sheet.": 0.97, "Is one sentence.": 0.03, "Is polite.": 0.7}
@@ -273,12 +307,15 @@ async def test_rubric_batches_and_maps_names_back() -> None:
         return {"noul": probabilities[criterion]}
 
     jev = ScriptedJev(respond)
-    criteria = {"cites sheet": "Names the sheet.", "short?": "Is one sentence.",
-                "tone/politeness": "Is polite."}
-    result = await Judge(jev).rubric("Sheet AP1b says so. Twice.", criteria, task="Summarise.")
+    criteria = {
+        "cites sheet": "Names the sheet.",
+        "short?": "Is one sentence.",
+        "tone/politeness": "Is polite.",
+    }
+    result = await Judge(jev).rubric("Sheet K1b says so. Twice.", criteria, task="Summarise.")
     assert len(jev.requests) == 1
     state, questions = jev.requests[0]
-    assert state == {"task": "Summarise.", "output": "Sheet AP1b says so. Twice."}
+    assert state == {"task": "Summarise.", "output": "Sheet K1b says so. Twice."}
     assert list(questions) == ["c0", "c1", "c2"]
     assert list(result.criteria) == list(criteria)
     assert result.criteria["cites sheet"].verdict == "pass"
@@ -289,7 +326,8 @@ async def test_rubric_batches_and_maps_names_back() -> None:
     assert result.reason == "2 of 3 criteria passed (failed: short?); 1 needs review."
     assert result.usage.requests == 1
     assert result.criteria["cites sheet"].reason == (
-        "Jev is 97% sure the output meets 'cites sheet'.")
+        "Jev is 97% sure the output meets 'cites sheet'."
+    )
 
 
 async def test_rubric_all_pass_and_no_task() -> None:
@@ -321,19 +359,27 @@ async def test_rubric_input_errors() -> None:
 
 # -- check_tool_call -------------------------------------------------------------------
 
+
 async def test_check_tool_call_full() -> None:
-    answers = {TOOL_CHOICE_AMONG_QUESTION: 0.98, TOOL_ARGUMENTS_QUESTION: 0.04,
-               TOOL_RESULT_EXPECTED_QUESTION: 0.95}
+    answers = {
+        TOOL_CHOICE_AMONG_QUESTION: 0.98,
+        TOOL_ARGUMENTS_QUESTION: 0.04,
+        TOOL_RESULT_EXPECTED_QUESTION: 0.95,
+    }
     jev = ScriptedJev(lambda state, q: {"noul": answers[q["instructions"]]})
     result = await Judge(jev).check_tool_call(
-        "Set the kitchen to 21 °C.", "set_thermostat",
+        "Set the kitchen to 21 °C.",
+        "set_thermostat",
         {"room": "kitchen", "temperature": 21, "unit": "fahrenheit"},
         available_tools=["set_thermostat", "send_email", " "],
-        tool_result="OK: kitchen set to 21 °F", expected_state="Kitchen at 21 °C")
-    (state, questions), = jev.requests
+        tool_result="OK: kitchen set to 21 °F",
+        expected_state="Kitchen at 21 °C",
+    )
+    ((state, questions),) = jev.requests
     assert json.loads(state["tool_call"]) == {
         "tool": "set_thermostat",
-        "arguments": {"room": "kitchen", "temperature": 21, "unit": "fahrenheit"}}
+        "arguments": {"room": "kitchen", "temperature": 21, "unit": "fahrenheit"},
+    }
     assert state["available_tools"] == "set_thermostat, send_email"
     assert state["tool_result"] == "OK: kitchen set to 21 °F"
     assert state["expected_state"] == "Kitchen at 21 °C"
@@ -343,21 +389,27 @@ async def test_check_tool_call_full() -> None:
     assert result.reason == "2 of 3 criteria passed (failed: arguments)."
     assert result.criteria["tool_choice"].reason == "Jev is 98% sure the tool suits the task."
     assert result.criteria["arguments"].reason == (
-        "Jev is 96% sure the arguments are incomplete or wrong.")
+        "Jev is 96% sure the arguments are incomplete or wrong."
+    )
 
 
-@pytest.mark.parametrize(("kwargs", "outcome"), [
-    ({}, None),
-    ({"tool_result": "done"}, TOOL_RESULT_QUESTION),
-    ({"expected_state": "Lights on"}, TOOL_EXPECTED_QUESTION),
-    ({"tool_result": {"ok": True}}, TOOL_RESULT_QUESTION),
-])
-async def test_check_tool_call_outcome_question(kwargs: dict[str, Any],
-                                                outcome: str | None) -> None:
+@pytest.mark.parametrize(
+    ("kwargs", "outcome"),
+    [
+        ({}, None),
+        ({"tool_result": "done"}, TOOL_RESULT_QUESTION),
+        ({"expected_state": "Lights on"}, TOOL_EXPECTED_QUESTION),
+        ({"tool_result": {"ok": True}}, TOOL_RESULT_QUESTION),
+    ],
+)
+async def test_check_tool_call_outcome_question(
+    kwargs: dict[str, Any], outcome: str | None
+) -> None:
     jev = ScriptedJev(yes(0.95))
-    result = await Judge(jev).check_tool_call("Turn on the lights.", "lights_on",
-                                              {"room": "hall"}, **kwargs)
-    (state, questions), = jev.requests
+    result = await Judge(jev).check_tool_call(
+        "Turn on the lights.", "lights_on", {"room": "hall"}, **kwargs
+    )
+    ((state, questions),) = jev.requests
     texts = [q["instructions"] for q in questions.values()]
     assert texts[0] == TOOL_CHOICE_QUESTION
     assert texts[1] == TOOL_ARGUMENTS_QUESTION
@@ -372,17 +424,26 @@ async def test_check_tool_call_accepts_agent_framework_shapes() -> None:
     jev = ScriptedJev(yes(0.95))
     judge = Judge(jev)
     await judge.check_tool_call(
-        "Search the docs.", "search", '{"query": "radon", "limit": 3}',
-        available_tools=[{"type": "function", "function": {"name": "search"}},
-                         {"name": "send_email"}, "search"])
+        "Search the docs.",
+        "search",
+        '{"query": "sensor calibration", "limit": 3}',
+        available_tools=[
+            {"type": "function", "function": {"name": "search"}},
+            {"name": "send_email"},
+            "search",
+        ],
+    )
     state = jev.requests[-1][0]
-    assert json.loads(state["tool_call"]) == {"tool": "search",
-                                              "arguments": {"query": "radon", "limit": 3}}
+    assert json.loads(state["tool_call"]) == {
+        "tool": "search",
+        "arguments": {"query": "sensor calibration", "limit": 3},
+    }
     assert state["available_tools"] == "search, send_email"
-    await judge.check_tool_call("Search the docs.", "search", "radon please",
-                                available_tools="search")
+    await judge.check_tool_call(
+        "Search the docs.", "search", "sensor calibration please", available_tools="search"
+    )
     state = jev.requests[-1][0]
-    assert json.loads(state["tool_call"])["arguments"] == "radon please"
+    assert json.loads(state["tool_call"])["arguments"] == "sensor calibration please"
     assert state["available_tools"] == "search"  # not "s, e, a, r, c, h"
     await judge.check_tool_call("Search.", "search", None, available_tools="search, browse")
     state = jev.requests[-1][0]
@@ -400,6 +461,7 @@ async def test_check_tool_call_input_errors() -> None:
 
 # -- models and sync helpers -------------------------------------------------------------
 
+
 async def test_reason_never_says_100_percent() -> None:
     verdict = await Judge(ScriptedJev(pick("supported", 1.0))).check_claim("x", context="y")
     assert verdict.certainty == 1.0
@@ -412,18 +474,25 @@ async def test_reason_never_says_100_percent() -> None:
 async def test_reason_percent_is_exact_for_two_decimals(certainty: float) -> None:
     # 0.57 * 100 is 56.99999999999999 in floating point; the reason must still say 57%.
     verdict = await Judge(ScriptedJev(yes(certainty))).grade_answer("Q?", "a", reference="b")
-    assert verdict.reason.startswith(f"Jev is {'only ' if certainty < 0.9 else ''}"
-                                     f"{round(certainty * 100)}% sure")
+    assert verdict.reason.startswith(
+        f"Jev is {'only ' if certainty < 0.9 else ''}{round(certainty * 100)}% sure"
+    )
 
 
 async def test_non_string_inputs_are_sent_as_text() -> None:
     jev = ScriptedJev(yes(0.95))
     judge = Judge(jev)
     await judge.grade_answer("Service life in years?", None, reference=50)  # type: ignore[arg-type]
-    assert jev.requests[-1][0] == {"question": "Service life in years?", "agent_answer": "",
-                                   "reference_answer": "50"}
-    await judge.grade_answer("Q?", {"value": 50, "unit": "years"},  # type: ignore[arg-type]
-                             context=["Part 1.", " ", "Part 2."])
+    assert jev.requests[-1][0] == {
+        "question": "Service life in years?",
+        "agent_answer": "",
+        "reference_answer": "50",
+    }
+    await judge.grade_answer(
+        "Q?",
+        {"value": 50, "unit": "years"},  # type: ignore[arg-type]
+        context=["Part 1.", " ", "Part 2."],
+    )
     state = jev.requests[-1][0]
     assert json.loads(state["agent_answer"]) == {"value": 50, "unit": "years"}
     assert state["source_material"] == "Part 1.\n\nPart 2."
@@ -432,7 +501,8 @@ async def test_non_string_inputs_are_sent_as_text() -> None:
     with pytest.raises(JudgeInputError, match="no description"):
         await judge.rubric("out", {"a": None})  # type: ignore[dict-item]
     claim = await Judge(ScriptedJev(pick("supported", 0.95))).check_claim(
-        "Laps are 200 mm.", context=["Roof YP1.", "Laps 200 mm."])
+        "Laps are 160 mm.", context=["Roof T1.", "Laps 160 mm."]
+    )
     assert claim.details["label"] == "supported"
     with pytest.raises(JudgeInputError, match="Give source material"):
         await judge.check_claim("A claim.", context=[" ", ""])
@@ -474,40 +544,59 @@ def test_judge_errors_never_contain_key() -> None:
 
 # -- live benchmark ------------------------------------------------------------------------
 
-async def run_benchmark(judge: Judge, cases: list[dict[str, Any]],
-                        collections: Mapping[str, Collection]) -> list[dict[str, Any]]:
+
+async def run_benchmark(
+    judge: Judge, cases: list[dict[str, Any]], collections: Mapping[str, Collection]
+) -> list[dict[str, Any]]:
     """Run every case; returns one row per case with got/expect/certainty."""
 
     async def one(case: dict[str, Any]) -> dict[str, Any]:
         method = case["method"]
         if method == "grade_answer":
-            verdict = await judge.grade_answer(case["question"], case["answer"],
-                                               reference=case.get("reference"),
-                                               context=case.get("context"))
+            verdict = await judge.grade_answer(
+                case["question"],
+                case["answer"],
+                reference=case.get("reference"),
+                context=case.get("context"),
+            )
             got = "pass" if verdict.passed else "fail"
         elif method == "check_claim":
             if case.get("collection"):
-                verdict = await judge.check_claim(case["claim"],
-                                                  collection=collections[case["collection"]])
+                verdict = await judge.check_claim(
+                    case["claim"], collection=collections[case["collection"]]
+                )
             else:
                 verdict = await judge.check_claim(case["claim"], context=case["context"])
             got = verdict.details["label"]
         elif method == "rubric":
-            result = await judge.rubric(case["output"], {"criterion": case["criterion"]},
-                                        task=case.get("task"))
+            result = await judge.rubric(
+                case["output"], {"criterion": case["criterion"]}, task=case.get("task")
+            )
             verdict = result.criteria["criterion"]
             got = "pass" if verdict.passed else "fail"
         else:
             result = await judge.check_tool_call(
-                case["task"], case["tool_name"], case["arguments"],
+                case["task"],
+                case["tool_name"],
+                case["arguments"],
                 available_tools=case.get("available_tools"),
-                tool_result=case.get("tool_result"), expected_state=case.get("expected_state"))
+                tool_result=case.get("tool_result"),
+                expected_state=case.get("expected_state"),
+            )
             verdict = result.criteria[case["criterion"]]
             got = "pass" if verdict.passed else "fail"
-        return {"id": case["id"], "method": method, "kind": case.get("kind", ""),
-                "expect": case["expect"], "got": got, "correct": got == case["expect"],
-                "certainty": verdict.certainty, "sure": not verdict.needs_review,
-                "evidence": verdict.details.get("evidence"), "cost": verdict.usage.cost}
+        return {
+            "id": case["id"],
+            "method": method,
+            "kind": case.get("kind", ""),
+            "expect": case["expect"],
+            "got": got,
+            "correct": got == case["expect"],
+            "certainty": verdict.certainty,
+            "sure": not verdict.needs_review,
+            "evidence": verdict.details.get("evidence"),
+            "cost": verdict.usage.cost,
+        }
 
     return list(await asyncio.gather(*(one(c) for c in cases)))
 
@@ -519,8 +608,9 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
         by_method[bucket].append(row)
     return {
         "accuracy": sum(r["correct"] for r in rows) / len(rows),
-        "by_method": {m: f"{sum(r['correct'] for r in rs)}/{len(rs)}"
-                      for m, rs in by_method.items()},
+        "by_method": {
+            m: f"{sum(r['correct'] for r in rs)}/{len(rs)}" for m, rs in by_method.items()
+        },
         "wrong_but_sure": [r["id"] for r in rows if not r["correct"] and r["certainty"] >= 0.9],
         "unsure": [r["id"] for r in rows if not r["sure"]],
     }
@@ -530,19 +620,24 @@ def summarise(rows: list[dict[str, Any]]) -> dict[str, Any]:
 async def test_benchmark_live() -> None:
     cases = json.loads(CASES.read_text(encoding="utf-8"))["cases"]
     collections: dict[str, Collection] = {}
-    if any(c.get("collection") == "r_y001" for c in cases):
-        if not R_Y001.is_file():
-            pytest.skip(f"missing {R_Y001}")
-        collections["r_y001"] = Collection.from_path(R_Y001)
+    if any(c.get("collection") == "synthetic_manual" for c in cases):
+        if not SYNTHETIC_MANUAL.is_file():
+            pytest.skip(f"missing {SYNTHETIC_MANUAL}")
+        collections["synthetic_manual"] = Collection.from_path(SYNTHETIC_MANUAL)
     async with JevClient() as jev:
         rows = await run_benchmark(Judge(jev), cases, collections)
         cost = jev.total_usage.cost
     for row in rows:
         mark = "ok " if row["correct"] else "BAD"
-        print(f"{mark} {row['id']} {row['kind']:<32} expect={row['expect']:<12} "
-              f"got={row['got']:<12} certainty={row['certainty']:.3f}"
-              + (f" evidence={[e['page_number'] for e in row['evidence']]}"
-                 if row["evidence"] else ""))
+        print(
+            f"{mark} {row['id']} {row['kind']:<32} expect={row['expect']:<12} "
+            f"got={row['got']:<12} certainty={row['certainty']:.3f}"
+            + (
+                f" evidence={[e['page_number'] for e in row['evidence']]}"
+                if row["evidence"]
+                else ""
+            )
+        )
     summary = summarise(rows)
     print(json.dumps(summary, indent=1), f"cost=${cost:.5f}")
     assert summary["accuracy"] >= 0.8

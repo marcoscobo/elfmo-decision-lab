@@ -1,7 +1,7 @@
 """Run a tiny jevkit eval and log it to MLflow (and optionally grade answers in mlflow.genai).
 
-Asks the first few text questions of ``datasets/r_y001_independent.json`` on
-their own pages (oracle mode: one Jev request each, well under $0.001), then
+Asks the first few text questions of ``datasets/synthetic_manual_independent.json`` on
+their own pages (oracle mode: provider calls are billable), then
 logs parameters, metrics and the report JSON as one MLflow run::
 
     python examples/mlflow_logging.py                     # 3 questions, ./mlflow.db
@@ -9,7 +9,7 @@ logs parameters, metrics and the report JSON as one MLflow run::
     python examples/mlflow_logging.py --genai             # also run mlflow.genai.evaluate
 
 Then browse the runs with ``mlflow ui --backend-store-uri sqlite:///mlflow.db``.
-The PDF named in the question set must exist (the R_Y001 drawing set).
+The PDF named in your authorized evaluation set must exist. Public answer examples are synthetic.
 """
 
 from __future__ import annotations
@@ -24,16 +24,20 @@ from jevkit.evals import EvalReport, EvalSet, load_eval_set, run_eval
 from jevkit.integrations.mlflow import jev_mlflow_scorer, log_eval_report
 
 PROJECT = Path(__file__).resolve().parent.parent
-DEFAULT_SET = PROJECT / "datasets" / "r_y001_independent.json"
+DEFAULT_SET = PROJECT / "datasets" / "synthetic_manual_independent.json"
 
 #: Pretend agent answers for the --genai demo: one right, one wrong.
 GENAI_ROWS = [
-    {"inputs": {"question": "What stud spacing is specified for partition wall VS1?"},
-     "outputs": "The studs are 300 mm apart, centre to centre.",
-     "expectations": {"expected_response": "c/c 300"}},
-    {"inputs": {"question": "What service life requirement is stated for the US1 wall?"},
-     "outputs": "25 years.",
-     "expectations": {"expected_response": "50 years"}},
+    {
+        "inputs": {"question": "What support spacing is specified for equipment panel F1?"},
+        "outputs": "The studs are 420 mm apart, centre to centre.",
+        "expectations": {"expected_response": "c/c 420"},
+    },
+    {
+        "inputs": {"question": "What service life requirement is stated for the B1 wall?"},
+        "outputs": "9 years.",
+        "expectations": {"expected_response": "18 years"},
+    },
 ]
 
 
@@ -64,23 +68,37 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--set", type=Path, default=DEFAULT_SET, help="question set JSON")
     parser.add_argument("--limit", type=int, default=3, help="questions to ask (default 3)")
-    parser.add_argument("--mode", choices=["oracle", "system"], default="oracle",
-                        help="oracle: ask on the known page (cheap); system: full pipeline")
+    parser.add_argument(
+        "--mode",
+        choices=["oracle", "system"],
+        default="oracle",
+        help="oracle: ask on the known page (cheap); system: full pipeline",
+    )
     parser.add_argument("--experiment", default="jevkit-examples")
-    parser.add_argument("--tracking-uri", default=None,
-                        help="MLflow tracking URI (default: MLflow's, sqlite:///mlflow.db)")
-    parser.add_argument("--genai", action="store_true",
-                        help="also grade two answers with jev_mlflow_scorer in mlflow.genai")
+    parser.add_argument(
+        "--tracking-uri",
+        default=None,
+        help="MLflow tracking URI (default: MLflow's, sqlite:///mlflow.db)",
+    )
+    parser.add_argument(
+        "--genai",
+        action="store_true",
+        help="also grade two answers with jev_mlflow_scorer in mlflow.genai",
+    )
     args = parser.parse_args()
 
     report = asyncio.run(run_small_eval(args.set, args.limit, args.mode))
     metrics = report.metrics()
     for item in report.items:
         mark = "ok " if item.correct else "BAD"
-        print(f"{mark} {item.id}: expected {item.expect!r}, got {item.got!r} "
-              f"(certainty {item.certainty:.2f})" + (f" error: {item.error}" if item.error else ""))
-    print(f"accuracy {metrics['accuracy']:.2f}, wrong but sure {metrics['wrong_but_sure']}, "
-          f"cost ${metrics['cost_usd']:.5f}")
+        print(
+            f"{mark} {item.id}: expected {item.expect!r}, got {item.got!r} "
+            f"(certainty {item.certainty:.2f})" + (f" error: {item.error}" if item.error else "")
+        )
+    print(
+        f"accuracy {metrics['accuracy']:.2f}, wrong but sure {metrics['wrong_but_sure']}, "
+        f"cost ${metrics['cost_usd']:.5f}"
+    )
 
     run_id = log_eval_report(report, experiment=args.experiment, tracking_uri=args.tracking_uri)
     print(f"logged MLflow run {run_id} in experiment {args.experiment!r}")

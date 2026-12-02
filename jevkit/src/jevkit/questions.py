@@ -13,8 +13,8 @@ locate    ``box``      a box on the page image (fractions of width/height)
 
 Every :class:`Answer` carries one ``certainty`` between 0 and 1 (for yes/no
 this is ``max(p, 1 - p)``), and ``sure`` tells whether it reached the
-configured threshold. In testing, answers at certainty 0.9 or above were
-correct every time; below it, send the answer to a person or a bigger model.
+configured threshold. This is a review policy, not proof of correctness.
+Validate confidence thresholds on the target domain.
 """
 
 from __future__ import annotations
@@ -32,8 +32,13 @@ NOT_STATED_LABEL = "Not stated in the material"
 MAX_QUESTION_CHARS = 4000
 _MAX_OPTIONS = 20
 _NOT_STATED_FORMS = {
-    "not stated", "not stated on the sheet", "not stated in the material",
-    "not stated in the document", "not mentioned", "not given", "not specified",
+    "not stated",
+    "not stated on the sheet",
+    "not stated in the material",
+    "not stated in the document",
+    "not mentioned",
+    "not given",
+    "not specified",
 }
 
 
@@ -54,7 +59,7 @@ class Question(BaseModel):
     ``options`` are the choices (for ``choice``) or the scale levels from lowest
     to highest (for ``scale``). For ``choice``, ``allow_not_stated`` adds a
     "Not stated in the material" option so Jev can say it does not know instead
-    of guessing; in testing this stopped most made-up answers.
+    of guessing. Validate the abstention behavior on your own evaluation set.
     """
 
     kind: QuestionKind
@@ -100,8 +105,9 @@ class Question(BaseModel):
 
     @classmethod
     def choice(cls, text: str, options: list[str], *, allow_not_stated: bool = True) -> Question:
-        return cls(kind=QuestionKind.CHOICE, text=text, options=options,
-                   allow_not_stated=allow_not_stated)
+        return cls(
+            kind=QuestionKind.CHOICE, text=text, options=options, allow_not_stated=allow_not_stated
+        )
 
     @classmethod
     def scale(cls, text: str, levels: list[str]) -> Question:
@@ -160,7 +166,7 @@ class Answer(BaseModel):
     """Jev's answer to one :class:`Question`, in a uniform shape."""
 
     kind: QuestionKind
-    #: Short human-readable answer, e.g. "Yes", "C35/45 XC4 XF3", "warm", "Found".
+    #: Short human-readable answer, e.g. "Yes", "Grade-B", "warm", "Found".
     label: str
     #: 0..1; how sure Jev is. For yes/no: max(p_yes, 1 - p_yes).
     certainty: float
@@ -212,8 +218,14 @@ def parse_answer(question: Question, raw: dict[str, Any], *, sure_threshold: flo
         # No usable probability means "don't know" (0.5), never a confident "No".
         p_yes = _clip(raw.get("noul"), default=0.5)
         certainty = max(p_yes, 1.0 - p_yes)
-        return Answer(kind=kind, label="Yes" if p_yes >= 0.5 else "No", certainty=certainty,
-                      sure=certainty >= sure_threshold, p_yes=p_yes, raw=raw)
+        return Answer(
+            kind=kind,
+            label="Yes" if p_yes >= 0.5 else "No",
+            certainty=certainty,
+            sure=certainty >= sure_threshold,
+            p_yes=p_yes,
+            raw=raw,
+        )
 
     if kind is QuestionKind.CHOICE:
         keys = question.option_keys()
@@ -224,9 +236,16 @@ def parse_answer(question: Question, raw: dict[str, Any], *, sure_threshold: flo
             key = max(keys, key=lambda k: probabilities[keys[k]]) if keys else None
         label = keys.get(key) if key is not None else None
         certainty = _clip(raw.get("confidence"), default=max(probabilities.values(), default=0.0))
-        return Answer(kind=kind, label=label or "?", certainty=certainty,
-                      sure=certainty >= sure_threshold, choice=label,
-                      probabilities=probabilities, not_stated=key == NOT_STATED_KEY, raw=raw)
+        return Answer(
+            kind=kind,
+            label=label or "?",
+            certainty=certainty,
+            sure=certainty >= sure_threshold,
+            choice=label,
+            probabilities=probabilities,
+            not_stated=key == NOT_STATED_KEY,
+            raw=raw,
+        )
 
     if kind is QuestionKind.SCALE:
         levels = question.options
@@ -237,21 +256,42 @@ def parse_answer(question: Question, raw: dict[str, Any], *, sure_threshold: flo
             score = float(max(range(len(levels)), key=lambda i: probabilities[levels[i]]))
         index = min(max(round(score), 0), len(levels) - 1)
         certainty = _clip(raw.get("confidence"), default=max(probabilities.values(), default=0.0))
-        return Answer(kind=kind, label=levels[index], certainty=certainty,
-                      sure=certainty >= sure_threshold, score=score, level=levels[index],
-                      probabilities=probabilities, raw=raw)
+        return Answer(
+            kind=kind,
+            label=levels[index],
+            certainty=certainty,
+            sure=certainty >= sure_threshold,
+            score=score,
+            level=levels[index],
+            probabilities=probabilities,
+            raw=raw,
+        )
 
     box_raw = _mapping(raw.get("box"))
-    clipped = Box(left=_clip(box_raw.get("left")), top=_clip(box_raw.get("top")),
-                  right=_clip(box_raw.get("right")), bottom=_clip(box_raw.get("bottom")))
+    clipped = Box(
+        left=_clip(box_raw.get("left")),
+        top=_clip(box_raw.get("top")),
+        right=_clip(box_raw.get("right")),
+        bottom=_clip(box_raw.get("bottom")),
+    )
     # Without a usable box there is nothing to show, whatever confidence came with it:
     # all four edges must be finite numbers and the box must have a positive area.
     # An unusable box is dropped (``box`` is None, null in the web API), so nothing is drawn.
     edges = [box_raw.get(k) for k in ("left", "top", "right", "bottom")]
-    usable = (all(isinstance(v, int | float) and not isinstance(v, bool)
-                  and _number(v) is not None for v in edges)
-              and clipped.right > clipped.left and clipped.bottom > clipped.top)
+    usable = (
+        all(
+            isinstance(v, int | float) and not isinstance(v, bool) and _number(v) is not None
+            for v in edges
+        )
+        and clipped.right > clipped.left
+        and clipped.bottom > clipped.top
+    )
     certainty = _clip(raw.get("confidence")) if usable else 0.0
-    return Answer(kind=kind, label="Found" if certainty >= 0.3 else "Not found clearly",
-                  certainty=certainty, sure=certainty >= sure_threshold,
-                  box=clipped if usable else None, raw=raw)
+    return Answer(
+        kind=kind,
+        label="Found" if certainty >= 0.3 else "Not found clearly",
+        certainty=certainty,
+        sure=certainty >= sure_threshold,
+        box=clipped if usable else None,
+        raw=raw,
+    )

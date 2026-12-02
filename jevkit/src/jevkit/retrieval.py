@@ -5,15 +5,15 @@ Three signals, combined by :func:`combined_ranking`:
 1. **Keywords.** :class:`KeywordIndex` (BM25) ranks pages by word overlap with
    the question. Free and instant; narrows a large collection down.
 2. **Jev relevance.** :func:`judge_relevance` asks Jev, per candidate page,
-   whether it contains what is needed (about $0.00003 per page). Catches
+   whether it contains what is needed. Catches
    synonyms, translations and paraphrases.
 3. **Identifiers.** Codes in the question that are rare in the collection
-   (``AP3``, ``US1``, ``IE2000``) strongly favour pages containing them. Without
+   (``K3``, ``B1``, ``IE2000``) strongly favour pages containing them. Without
    this, a page that matches the *topic* ("fire requirement") can beat the page
    about the *item* the question names.
 
-Measured on 55 self-contained questions about a 15-page drawing set: keywords
-alone found the right page 48 times, Jev relevance 51, all three combined 55.
+Public examples and test identifiers are fictional. Retrieval quality must be
+measured on an authorized corpus, separately from page-oracle model quality.
 """
 
 from __future__ import annotations
@@ -35,17 +35,52 @@ if TYPE_CHECKING:
 _TOKEN = re.compile(r"\d+(?:[.,/]\d+)*|[^\W\d_]+", re.UNICODE)
 #: Tokens mixing letters and digits: item codes, model numbers, section ids.
 _IDENTIFIER = re.compile(
-    r"\b(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{1,15}\b")
-_STOPWORDS = frozenset({
-    "a", "an", "and", "are", "as", "at", "be", "by", "does", "do", "for", "from", "has", "have",
-    "how", "in", "is", "it", "its", "of", "on", "or", "the", "this", "that", "to", "was", "what",
-    "which", "who", "why", "with", "there", "their", "these", "those",
-})
+    r"\b(?=[A-Za-z0-9-]*[A-Za-z])(?=[A-Za-z0-9-]*\d)[A-Za-z0-9][A-Za-z0-9-]{1,15}\b"
+)
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "does",
+        "do",
+        "for",
+        "from",
+        "has",
+        "have",
+        "how",
+        "in",
+        "is",
+        "it",
+        "its",
+        "of",
+        "on",
+        "or",
+        "the",
+        "this",
+        "that",
+        "to",
+        "was",
+        "what",
+        "which",
+        "who",
+        "why",
+        "with",
+        "there",
+        "their",
+        "these",
+        "those",
+    }
+)
 
 
 def tokenize(text: str) -> list[str]:
-    return [t for t in (m.group(0).lower() for m in _TOKEN.finditer(text))
-            if t not in _STOPWORDS]
+    return [t for t in (m.group(0).lower() for m in _TOKEN.finditer(text)) if t not in _STOPWORDS]
 
 
 def identifiers(text: str) -> set[str]:
@@ -69,8 +104,9 @@ class KeywordIndex:
         for counts in self.docs:
             frequency.update(counts.keys())
         n = len(self.docs)
-        self.idf = {term: math.log(1 + (n - df + 0.5) / (df + 0.5))
-                    for term, df in frequency.items()}
+        self.idf = {
+            term: math.log(1 + (n - df + 0.5) / (df + 0.5)) for term, df in frequency.items()
+        }
 
     def scores(self, query: str) -> list[float]:
         terms = tokenize(query)
@@ -93,8 +129,9 @@ class KeywordIndex:
     def identifier_matches(self, query: str) -> list[float]:
         """Per page: share of the query's rare identifiers that appear on it (0..1)."""
         limit = max(1, round(self.RARE_SHARE * len(self.page_ids)))
-        rare = [t for t in identifiers(query)
-                if 1 <= sum(t in ids for ids in self.page_ids) <= limit]
+        rare = [
+            t for t in identifiers(query) if 1 <= sum(t in ids for ids in self.page_ids) <= limit
+        ]
         if not rare:
             return [0.0] * len(self.page_ids)
         return [sum(t in ids for t in rare) / len(rare) for ids in self.page_ids]
@@ -136,8 +173,9 @@ def combined_ranking(candidates: list[Candidate]) -> list[Candidate]:
     return sorted(candidates, key=lambda c: (-c.score, -(c.relevance or 0.0)))
 
 
-_RELEVANCE_PREFIX = ("Does this page contain the information needed to answer the following "
-                     "question? Question: ")
+_RELEVANCE_PREFIX = (
+    "Does this page contain the information needed to answer the following question? Question: "
+)
 
 
 def relevance_question(question_text: str) -> Question:
@@ -150,15 +188,17 @@ def relevance_question(question_text: str) -> Question:
     return Question.yesno(_RELEVANCE_PREFIX + text)
 
 
-async def judge_relevance(client: JevClient, candidates: list[Candidate], question_text: str,
-                          states: Sequence[State]) -> Usage:
+async def judge_relevance(
+    client: JevClient, candidates: list[Candidate], question_text: str, states: Sequence[State]
+) -> Usage:
     """Fill ``candidate.relevance`` for every candidate (requests run in parallel)."""
     from .client import Usage
     from .errors import JevkitError
 
     probe = relevance_question(question_text)
-    results = await asyncio.gather(*(client.ask(state, probe) for state in states),
-                                   return_exceptions=True)
+    results = await asyncio.gather(
+        *(client.ask(state, probe) for state in states), return_exceptions=True
+    )
     usage = Usage()
     failure: BaseException | None = None
     for candidate, result in zip(candidates, results, strict=True):

@@ -1,10 +1,9 @@
 """Judging other agents' outputs with Jev.
 
-Jev cannot write text, but it answers typed questions quickly (about 0.5 s) and
-cheaply (about $0.00003-0.0003 per request), and it says how sure it is. That
+Jev returns typed decisions with model-reported confidence. That
 makes it a good first-line grader in an agent eval harness: let Jev grade every
 output, and send only the outputs it is unsure about to a person (or a bigger
-model). In testing, judgements with certainty 0.9 or above were right.
+model). Validate thresholds on the target corpus; confidence can be wrong.
 
 What :class:`Judge` checks:
 
@@ -25,7 +24,7 @@ Example::
 
     async with JevClient() as jev:
         verdict = await Judge(jev).grade_answer(
-            "What is the stud spacing?", "300 mm centre to centre", reference="c/c 300")
+            "What is the support spacing?", "420 mm centre to centre", reference="c/c 420")
     print(verdict.verdict, verdict.reason)  # pass  Jev is 97% sure the answer matches ...
 
 From synchronous code use :func:`grade_answer_sync`, :func:`check_claim_sync`
@@ -105,10 +104,14 @@ TOOL_EXPECTED_QUESTION = (
 #: (pass, fail) phrases for the tool-call verdict reasons.
 _TOOL_STATEMENTS = {
     "tool_choice": ("the tool suits the task", "the tool does not suit the task"),
-    "arguments": ("the arguments are complete and correct",
-                  "the arguments are incomplete or wrong"),
-    "outcome": ("the call reached the intended outcome",
-                "the call did not reach the intended outcome"),
+    "arguments": (
+        "the arguments are complete and correct",
+        "the arguments are incomplete or wrong",
+    ),
+    "outcome": (
+        "the call reached the intended outcome",
+        "the call did not reach the intended outcome",
+    ),
 }
 
 #: Longest claim or criterion text accepted (Jev's question text limit is 4000 characters).
@@ -220,8 +223,9 @@ def _tool_names(tools: Any) -> list[str]:
     for tool in tools:
         if isinstance(tool, Mapping):
             function = tool.get("function")
-            name = tool.get("name") or (function.get("name")
-                                        if isinstance(function, Mapping) else None)
+            name = tool.get("name") or (
+                function.get("name") if isinstance(function, Mapping) else None
+            )
         else:
             name = tool if isinstance(tool, str) else getattr(tool, "name", None)
         text = _clean(name)
@@ -230,8 +234,16 @@ def _tool_names(tools: Any) -> list[str]:
     return names
 
 
-def _verdict(*, passed: bool, p_pass: float, certainty: float, threshold: float,
-             statement: str, details: dict[str, Any], usage: Usage | None = None) -> Verdict:
+def _verdict(
+    *,
+    passed: bool,
+    p_pass: float,
+    certainty: float,
+    threshold: float,
+    statement: str,
+    details: dict[str, Any],
+    usage: Usage | None = None,
+) -> Verdict:
     """Build a verdict; ``statement`` describes Jev's best guess ("the answer matches ...")."""
     sure = certainty >= threshold
     label: VerdictLabel = ("pass" if passed else "fail") if sure else "unsure"
@@ -239,25 +251,46 @@ def _verdict(*, passed: bool, p_pass: float, certainty: float, threshold: float,
         reason = f"Jev is {_pct(certainty)} sure {statement}."
     else:
         reason = f"Jev is only {_pct(certainty)} sure {statement}, so a person should check."
-    return Verdict(verdict=label, passed=passed, p_pass=round(p_pass, 4),
-                   certainty=round(certainty, 4), needs_review=not sure, reason=reason,
-                   details=details, usage=usage or Usage())
+    return Verdict(
+        verdict=label,
+        passed=passed,
+        p_pass=round(p_pass, 4),
+        certainty=round(certainty, 4),
+        needs_review=not sure,
+        reason=reason,
+        details=details,
+        usage=usage or Usage(),
+    )
 
 
-def _yesno_verdict(answer: Answer, *, threshold: float, yes: str, no: str,
-                   details: dict[str, Any], usage: Usage | None = None) -> Verdict:
+def _yesno_verdict(
+    answer: Answer,
+    *,
+    threshold: float,
+    yes: str,
+    no: str,
+    details: dict[str, Any],
+    usage: Usage | None = None,
+) -> Verdict:
     p_yes = answer.p_yes if answer.p_yes is not None else 0.0
     passed = p_yes >= 0.5
-    return _verdict(passed=passed, p_pass=p_yes, certainty=max(p_yes, 1.0 - p_yes),
-                    threshold=threshold, statement=yes if passed else no,
-                    details={**details, "p_yes": round(p_yes, 4)}, usage=usage)
+    return _verdict(
+        passed=passed,
+        p_pass=p_yes,
+        certainty=max(p_yes, 1.0 - p_yes),
+        threshold=threshold,
+        statement=yes if passed else no,
+        details={**details, "p_yes": round(p_yes, 4)},
+        usage=usage,
+    )
 
 
 def _check_length(text: str, what: str) -> None:
     if len(text) > MAX_QUESTION_TEXT:
         raise JudgeInputError(
             f"The {what} is too long ({len(text)} characters); keep it under "
-            f"{MAX_QUESTION_TEXT} characters.")
+            f"{MAX_QUESTION_TEXT} characters."
+        )
 
 
 class Judge:
@@ -277,8 +310,13 @@ class Judge:
         return self.client.settings.sure_threshold
 
     # -- answers -------------------------------------------------------------------
-    async def grade_answer(self, question: str, answer: str, reference: str | None = None,
-                           context: str | Sequence[str] | None = None) -> Verdict:
+    async def grade_answer(
+        self,
+        question: str,
+        answer: str,
+        reference: str | None = None,
+        context: str | Sequence[str] | None = None,
+    ) -> Verdict:
         """Is ``answer`` right? Compared with ``reference``, or checked against ``context``.
 
         With a reference the grading is strict: a partial answer, a wrong unit
@@ -290,7 +328,8 @@ class Judge:
         reference, context = _clean(reference), _material(context)
         if not reference and not context:
             raise JudgeInputError(
-                "Give a reference answer or source material to grade the answer against.")
+                "Give a reference answer or source material to grade the answer against."
+            )
         state: dict[str, str] = {}
         if _clean(question):
             state["question"] = _clean(question)
@@ -308,14 +347,24 @@ class Judge:
             yes = "the answer is correct and supported by the source material"
             no = "the answer is not correct or not supported by the source material"
         result, usage = await self.client.ask(state, Question.yesno(text))
-        return _yesno_verdict(result, threshold=self.threshold, yes=yes, no=no, usage=usage,
-                              details={"method": "grade_answer", "against": against,
-                                       "question": text})
+        return _yesno_verdict(
+            result,
+            threshold=self.threshold,
+            yes=yes,
+            no=no,
+            usage=usage,
+            details={"method": "grade_answer", "against": against, "question": text},
+        )
 
     # -- claims ---------------------------------------------------------------------
-    async def check_claim(self, claim: str, *, context: str | Sequence[str] | None = None,
-                          collection: Collection | None = None,
-                          mode: Mode = Mode.AUTO) -> Verdict:
+    async def check_claim(
+        self,
+        claim: str,
+        *,
+        context: str | Sequence[str] | None = None,
+        collection: Collection | None = None,
+        mode: Mode = Mode.AUTO,
+    ) -> Verdict:
         """Is ``claim`` supported, contradicted or not found in ``context`` or ``collection``?
 
         ``details["label"]`` is ``"supported"``, ``"contradicted"`` or
@@ -332,25 +381,39 @@ class Judge:
         if has_context == (collection is not None):
             raise JudgeInputError(
                 "Give either source material (context) or a collection to check the claim "
-                "against, not both." if has_context else
-                "Give source material (context) or a collection to check the claim against.")
+                "against, not both."
+                if has_context
+                else "Give source material (context) or a collection to check the claim against."
+            )
 
         options = list(CLAIM_OPTIONS.values())
         details: dict[str, Any] = {"method": "check_claim"}
         if collection is not None:
             _check_length(claim, "claim")
-            question = Question.choice(CLAIM_PAGE_QUESTION.format(claim=claim), options,
-                                       allow_not_stated=False)
+            question = Question.choice(
+                CLAIM_PAGE_QUESTION.format(claim=claim), options, allow_not_stated=False
+            )
             # Find pages by the claim itself, not by the question's fixed wording.
-            result = await self.engine.ask(collection, question,
-                                           AskOptions(mode=mode, scope=Scope.PAGE, query=claim))
+            result = await self.engine.ask(
+                collection, question, AskOptions(mode=mode, scope=Scope.PAGE, query=claim)
+            )
             answer, usage = result.answer, result.usage
             details.update(
-                against="collection", collection=collection.name, read_as=result.read_as,
-                pages_tried=len(result.attempts), notes=result.notes,
-                evidence=[{"doc_name": ref.doc_name, "page_number": ref.page_number,
-                           "page_id": ref.page_id, "doc_id": ref.doc_id}
-                          for ref in result.evidence])
+                against="collection",
+                collection=collection.name,
+                read_as=result.read_as,
+                pages_tried=len(result.attempts),
+                notes=result.notes,
+                evidence=[
+                    {
+                        "doc_name": ref.doc_name,
+                        "page_number": ref.page_number,
+                        "page_id": ref.page_id,
+                        "doc_id": ref.doc_id,
+                    }
+                    for ref in result.evidence
+                ],
+            )
         else:
             question = Question.choice(CLAIM_CONTEXT_QUESTION, options, allow_not_stated=False)
             state = {"claim": claim, "source_material": context}
@@ -367,16 +430,24 @@ class Judge:
         }
         details.update(
             label=label,
-            probabilities={key: round(probabilities.get(text, 0.0), 4)
-                           for key, text in CLAIM_OPTIONS.items()})
-        return _verdict(passed=label == "supported",
-                        p_pass=probabilities.get(CLAIM_OPTIONS["supported"], 0.0),
-                        certainty=answer.certainty, threshold=self.threshold,
-                        statement=statements[label], details=details, usage=usage)
+            probabilities={
+                key: round(probabilities.get(text, 0.0), 4) for key, text in CLAIM_OPTIONS.items()
+            },
+        )
+        return _verdict(
+            passed=label == "supported",
+            p_pass=probabilities.get(CLAIM_OPTIONS["supported"], 0.0),
+            certainty=answer.certainty,
+            threshold=self.threshold,
+            statement=statements[label],
+            details=details,
+            usage=usage,
+        )
 
     # -- rubrics --------------------------------------------------------------------
-    async def rubric(self, output: str, criteria: Mapping[str, str], *,
-                     task: str | None = None) -> RubricResult:
+    async def rubric(
+        self, output: str, criteria: Mapping[str, str], *, task: str | None = None
+    ) -> RubricResult:
         """Check ``output`` against each criterion (name -> description) in one request.
 
         Descriptions are things the output should do, e.g. ``{"cites": "Names the
@@ -396,15 +467,22 @@ class Judge:
         if _clean(task):
             state["task"] = _clean(task)
         state["output"] = _text(output)
-        statements = {name: (f"the output meets {name!r}", f"the output does not meet {name!r}")
-                      for name in questions}
+        statements = {
+            name: (f"the output meets {name!r}", f"the output does not meet {name!r}")
+            for name in questions
+        }
         return await self._run_rubric(state, questions, method="rubric", statements=statements)
 
-    async def check_tool_call(self, task: str, tool_name: str,
-                              arguments: Mapping[str, Any] | str | None, *,
-                              available_tools: Sequence[Any] | str | None = None,
-                              tool_result: Any = None,
-                              expected_state: str | None = None) -> RubricResult:
+    async def check_tool_call(
+        self,
+        task: str,
+        tool_name: str,
+        arguments: Mapping[str, Any] | str | None,
+        *,
+        available_tools: Sequence[Any] | str | None = None,
+        tool_result: Any = None,
+        expected_state: str | None = None,
+    ) -> RubricResult:
         """Judge one tool call: ``tool_choice``, ``arguments`` and (when possible) ``outcome``.
 
         ``arguments`` may be a mapping or a JSON string (as OpenAI-style tool
@@ -433,8 +511,9 @@ class Judge:
             state["expected_state"] = _clean(expected_state)
 
         questions = {
-            "tool_choice": Question.yesno(TOOL_CHOICE_AMONG_QUESTION if tools
-                                          else TOOL_CHOICE_QUESTION),
+            "tool_choice": Question.yesno(
+                TOOL_CHOICE_AMONG_QUESTION if tools else TOOL_CHOICE_QUESTION
+            ),
             "arguments": Question.yesno(TOOL_ARGUMENTS_QUESTION),
         }
         if "tool_result" in state and "expected_state" in state:
@@ -444,11 +523,18 @@ class Judge:
         elif "expected_state" in state:
             questions["outcome"] = Question.yesno(TOOL_EXPECTED_QUESTION)
         statements = {name: _TOOL_STATEMENTS[name] for name in questions}
-        return await self._run_rubric(state, questions, method="check_tool_call",
-                                      statements=statements)
+        return await self._run_rubric(
+            state, questions, method="check_tool_call", statements=statements
+        )
 
-    async def _run_rubric(self, state: State, questions: Mapping[str, Question], *, method: str,
-                          statements: Mapping[str, tuple[str, str]]) -> RubricResult:
+    async def _run_rubric(
+        self,
+        state: State,
+        questions: Mapping[str, Question],
+        *,
+        method: str,
+        statements: Mapping[str, tuple[str, str]],
+    ) -> RubricResult:
         """Ask every criterion in one batch; ``statements`` are (pass, fail) phrases per name."""
         # Wire names must be simple identifiers; criterion names can be anything.
         wire = {f"c{i}": q for i, q in enumerate(questions.values())}
@@ -457,9 +543,12 @@ class Judge:
         verdicts: dict[str, Verdict] = {}
         for key, name in names.items():
             verdicts[name] = _yesno_verdict(
-                answers[key], threshold=self.threshold,
-                yes=statements[name][0], no=statements[name][1],
-                details={"method": method, "criterion": name, "question": wire[key].text})
+                answers[key],
+                threshold=self.threshold,
+                yes=statements[name][0],
+                no=statements[name][1],
+                details={"method": method, "criterion": name, "question": wire[key].text},
+            )
         passed = [name for name, v in verdicts.items() if v.passed]
         failed = [name for name, v in verdicts.items() if not v.passed]
         review = [name for name, v in verdicts.items() if v.needs_review]
@@ -468,14 +557,20 @@ class Judge:
             reason += f" (failed: {', '.join(failed)})"
         if review:
             reason += f"; {len(review)} need{'s' if len(review) == 1 else ''} review"
-        return RubricResult(criteria=verdicts, score=len(passed) / len(verdicts),
-                            passed=not failed, needs_review=bool(review), reason=reason + ".",
-                            usage=usage)
+        return RubricResult(
+            criteria=verdicts,
+            score=len(passed) / len(verdicts),
+            passed=not failed,
+            needs_review=bool(review),
+            reason=reason + ".",
+            usage=usage,
+        )
 
 
 # -- synchronous helpers -------------------------------------------------------------
 # Deliberately module-level: each call opens its own client inside run_sync, so no
 # client or event loop is shared across calls. Inside async code, use Judge directly.
+
 
 def _run_sync(coro: Coroutine[Any, Any, T]) -> T:
     try:
@@ -485,8 +580,14 @@ def _run_sync(coro: Coroutine[Any, Any, T]) -> T:
         raise
 
 
-def grade_answer_sync(question: str, answer: str, reference: str | None = None,
-                      context: str | None = None, *, settings: Settings | None = None) -> Verdict:
+def grade_answer_sync(
+    question: str,
+    answer: str,
+    reference: str | None = None,
+    context: str | None = None,
+    *,
+    settings: Settings | None = None,
+) -> Verdict:
     """:meth:`Judge.grade_answer` for synchronous code (scripts, MLflow scorers)."""
 
     async def go() -> Verdict:
@@ -496,21 +597,32 @@ def grade_answer_sync(question: str, answer: str, reference: str | None = None,
     return _run_sync(go())
 
 
-def check_claim_sync(claim: str, *, context: str | Sequence[str] | None = None,
-                     collection: Collection | None = None, mode: Mode = Mode.AUTO,
-                     settings: Settings | None = None) -> Verdict:
+def check_claim_sync(
+    claim: str,
+    *,
+    context: str | Sequence[str] | None = None,
+    collection: Collection | None = None,
+    mode: Mode = Mode.AUTO,
+    settings: Settings | None = None,
+) -> Verdict:
     """:meth:`Judge.check_claim` for synchronous code."""
 
     async def go() -> Verdict:
         async with JevClient(settings) as client:
-            return await Judge(client).check_claim(claim, context=context, collection=collection,
-                                                   mode=mode)
+            return await Judge(client).check_claim(
+                claim, context=context, collection=collection, mode=mode
+            )
 
     return _run_sync(go())
 
 
-def rubric_sync(output: str, criteria: Mapping[str, str], *, task: str | None = None,
-                settings: Settings | None = None) -> RubricResult:
+def rubric_sync(
+    output: str,
+    criteria: Mapping[str, str],
+    *,
+    task: str | None = None,
+    settings: Settings | None = None,
+) -> RubricResult:
     """:meth:`Judge.rubric` for synchronous code."""
 
     async def go() -> RubricResult:

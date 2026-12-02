@@ -7,20 +7,20 @@ metrics) and `src/jevkit/bench_report.py` (HTML page).
 
 ```bash
 # Jev alone (and the judge test) on every question set
-.venv/bin/jevkit bench datasets/bench/*.json datasets/r_y001_*.json
+.venv/bin/jevkit bench datasets/my-evaluation.json
 
 # Against two frontier models, with a spending cap, saving JSON and HTML
-.venv/bin/jevkit bench datasets/bench/*.json datasets/r_y001_*.json \
+.venv/bin/jevkit bench datasets/my-evaluation.json \
     --llm openai/gpt-6.2-sol --llm anthropic/claude-opus-5.5 --max-cost 0.50 \
     --out reports/bench.json --html reports/bench.html
 
 # After topping up the key: continue the same run on more pages
-.venv/bin/jevkit bench datasets/bench/*.json datasets/r_y001_*.json \
+.venv/bin/jevkit bench datasets/my-evaluation.json \
     --llm openai/gpt-6.2-sol --llm anthropic/claude-opus-5.5 --max-cost 2.00 \
     --resume reports/bench.json --out reports/bench.json --html reports/bench.html
 
 # Statistics: three cheap models, each answering every question three times
-.venv/bin/jevkit bench datasets/bench/*.json datasets/r_y001_*.json \
+.venv/bin/jevkit bench datasets/my-evaluation.json \
     --llm qwen/qwen3.7-flash --llm openai/gpt-6-luna --llm anthropic/claude-haiku-5.5 \
     --repeat 3 --max-cost 1.40 --out reports/bench_judge.json --html reports/bench_judge.html
 ```
@@ -60,19 +60,18 @@ represented. Without `--llm-pages` they continue until the spending cap is near.
 `--max-cost` (default $0.50, and never more than the credit left on the key) covers the whole
 run, Jev included. Before each LLM page the cost of all its LLM requests is reserved from an
 estimate: the model's price list at first, then a fit of what the model's pages really cost
-(a part per page plus a part per question), with a margin. Jev's requests draw on an allowance
-kept free for them from the start, so an LLM that costs more than its estimate cannot stop Jev
-from finishing. If a page does not fit while other LLM requests are running, it waits for them
-to finish; if it still does not fit, LLM questions stop there and the remaining pages are
-answered by Jev only (the report says where). The estimate is not a hard upper bound: a page
+(a part per page plus a part per question), with a margin. Jev requests also consume the shared budget. Its reserved allowance must fit inside the remaining
+budget; when requests no longer fit, the run stops with unprocessed items left for a later run. If a page does not fit while other LLM requests are running, it waits for them
+to finish; if it still does not fit, LLM questions stop there and further requests stop when the shared budget is exhausted (the report says where). The estimate is not a hard upper bound: a page
 can cost more than estimated, so a run can end slightly above the cap.
 
 LLM requests are retried only when they did no work (no connection, 429, 502, 503). A request
 that may have run without an answer coming back (read timeout, 500, 504, 52x) is not repeated
 and is counted at its estimated cost. A rejected key or an empty balance stops the whole run;
 the pages not asked are left for `--resume`.
-`--resume` continues a saved report: answers and verdicts already in it are kept, and only
-what is missing is asked (LLMs on the next pages in the same order).
+`--resume` reuses answers only when source content, questions and model/settings fingerprints
+match. Changed inputs invalidate cached answers; legacy reports without fingerprints are rerun.
+Usage includes earlier billed attempts, including failed attempts.
 
 ## Reading the report
 
@@ -98,35 +97,14 @@ what is missing is asked (LLMs on the next pages in the same order).
 
 ## Question sets
 
-`datasets/bench/` holds 455 page-level questions on five structural drawing sets that
-jevkit was never tuned on (`datasets/docs/`): Pihlajarinne 12 (R_Y100), Kuusimetsä 4B
-(RY001), Kuusimetsä 4C (RY002, a near-copy of RY001 for the sister building), Kuusimetsäntien
-4 BC (RY003) and the Uusimetsä phase 5 parking facility (R00Y6000). One agent per document
-group wrote the questions from the page image and text, quoting its evidence in `why`; a
-separate agent then answered every question blind from the same page, and only questions
-where the two agreed were kept (all 455 were). Mix: 215 choice, 200 yes/no (99 yes, 101 no),
-40 locate; levels lookup, reasoning, order, rule, not-stated, image (only visible in the
-drawing) and trap (near-identical distractors). Every question names its drawing set and
-structure type, so the sets also work for whole-collection runs (`jevkit eval` without
-`--oracle`).
+Supply your own authorized evaluation JSON using the grouped format in `src/jevkit/evals.py`.
+Each item names a question, options if applicable, expected answer and source page. Locate
+questions use `expect_word`; `why` can hold private evidence but is ignored by the loader.
+Keep these files under ignored `datasets/` and reports under ignored `reports/`.
 
-The format is the grouped format described in `src/jevkit/evals.py`; locate questions use
-`expect_word` (the text the box must cover), and `why` is ignored by the loader.
+All checked-in examples and automated test inputs are synthetic. There is no published
+consortium question set, source screenshot or measured private benchmark result. Generate a
+fresh report on your own data rather than treating example responses as evidence of accuracy.
 
-## Results of the December 2026 run
-
-Reports: `reports/bench_frontier.html` (Jev, GPT-6.2 Sol and Claude Opus 5.5 on all 632
-page-level questions) and `reports/bench_judge.html` (three cheap LLMs, three runs each, graded
-by Jev). Reasoning effort low; spending $2.48 for the frontier comparison.
-
-| On the same 632 questions | Accuracy (95% interval) | Choice / yes-no (588) | Locate (44) | Wrong but sure | Cost / question | Median per page |
-|---|---|---|---|---|---|---|
-| Jev | 94.5% (92.4–96.0) | 98.5% | 40.9% | 2 | $0.00003 | 0.5 s |
-| GPT-6.2 Sol | 99.7% (98.9–99.9) | 99.7% | 100% | 2 | $0.0011 | 2.8 s |
-| Claude Opus 5.5 | 94.6% (92.6–96.1) | 99.8% | 25.0% | 0 | $0.0027 | 3.9 s |
-
-Jev as a judge without the key: 98.5% of correct answers passed (forced choice), 99.5% of wrong
-options failed or sent to review (3 passed while sure); its pass/fail on the same answer text in
-separate requests agreed 98.7% of the time (633 pairs). The gap between Jev and the frontier
-models is almost entirely locate questions on dense sheets, where Jev is usually unsure (and so
-flags them). See `TEAM_BRIEF.md` for what this means and what to try next.
+This page-level experiment differs from the main application's adaptive-versus-fixed-context
+RAG comparison. Page-oracle accuracy does not measure document retrieval or generated prose.

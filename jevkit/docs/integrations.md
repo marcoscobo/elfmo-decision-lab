@@ -1,14 +1,9 @@
 # Judging agents, Inspect AI and MLflow
 
-The original idea behind jevkit: use Jev as a **cheap, fast first-line judge of other agents'
-outputs**. Jev answers typed questions about an output ("does it match the reference?",
-"is the tool appropriate?") with a calibrated certainty. Sure verdicts are accepted;
-unsure ones go to a person or a bigger model. In our tests every answer at certainty ≥ 0.9
-was correct, and the judge's own 24-case benchmark (`tests/data/judge_cases.json`) scored
-24/24.
-
-Each check is one Jev request: about $0.00004–0.0001 with short texts (more with long source
-material) and 0.5 s.
+Use Jev as a configurable first-line judge of another agent's answers, claims or tool calls.
+Confidence is model-reported and needs validation on your own corpus. The public examples and
+24 judge cases in `tests/data/judge_cases.json` are entirely synthetic; no private benchmark
+accuracy, latency or cost result is claimed here. Real requests are billable.
 
 ## The Judge
 
@@ -22,29 +17,29 @@ async with JevClient() as jev:
     judge = Judge(jev)
 
     # 1. Grade an answer against a reference (strict: wrong units or partial answers fail)
-    v = await judge.grade_answer("What stud spacing does VS1 use?",
-                                 answer="300 mm centre to centre", reference="c/c 300")
+    v = await judge.grade_answer("What support spacing does F1 use?",
+                                 answer="420 mm centre to centre", reference="c/c 420")
     print(v.verdict, v.p_pass, v.certainty, v.needs_review, v.reason)
     # pass 0.95 0.95 False "Jev is 95% sure the answer matches the reference."
 
     # 2. Grade against source material instead (one text or a list of passages)
-    v = await judge.grade_answer("Is VS1 load-bearing?", "Yes, it carries loads.",
-                                 context=["Steel-stud wall, non-load-bearing ..."])
+    v = await judge.grade_answer("Is F1 load-bearing?", "Yes, it carries loads.",
+                                 context=["Test-frame wall, non-load-bearing ..."])
 
     # 3. Check a claim: supported / contradicted / not found
-    v = await judge.check_claim("The VS4 wall is rated EI60.", context=page_text)
+    v = await judge.check_claim("The F4 wall is rated Test40.", context=page_text)
     print(v.details["label"])          # "supported", "contradicted" or "not_found"
 
     # ... or let Jev find the evidence pages in a folder itself
     from jevkit import Collection, Engine
-    docs = Collection.from_path("tests/fixtures/r_y001.pdf")   # a file or a folder
-    v = await Judge(jev, Engine(jev)).check_claim("The YP1 roof needs R30.", collection=docs)
+    docs = Collection.from_files([("sample.txt", b"Fictional cover T1 needs Test30.")])
+    v = await Judge(jev, Engine(jev)).check_claim("The T1 roof needs Test30.", collection=docs)
 
     # 4. A rubric: one yes/no per criterion, batched into one request
     r = await judge.rubric(agent_output, {
         "cites_page": "Names the drawing page the value comes from",
         "has_units": "Gives every number with its unit",
-    }, task="Report the fire class of VS4")
+    }, task="Report the fire class of F4")
     print(r.score, r.passed, r.needs_review, {k: c.verdict for k, c in r.criteria.items()})
 
     # 5. A tool call (the agent-eval harness case: choice, arguments, outcome)
@@ -90,8 +85,8 @@ from jevkit.integrations.inspect_ai import jev_scorer
 @task
 def drawings_qa():
     return Task(
-        dataset=[Sample(input="Which concrete class is used in the AP3 slab?",
-                        target="C35/45 XC4 XF3")],
+        dataset=[Sample(input="What finish does the fictional widget use?",
+                        target="Blue")],
         solver=generate(),                     # your agent or model
         scorer=jev_scorer(),                   # Jev grades output vs target
     )
@@ -106,7 +101,7 @@ def drawings_qa():
 * Metrics: accuracy and stderr. The API key never appears in Inspect logs.
 
 A runnable example with Inspect's mock model as the agent (no LLM cost; only the grading
-calls Jev, about $0.0001): `examples/inspect_task.py` (`inspect eval examples/inspect_task.py`).
+calls Jev and incurs provider charges): `examples/inspect_task.py` (`inspect eval examples/inspect_task.py`).
 
 ## MLflow
 
@@ -115,7 +110,7 @@ Install the extra: `uv pip install -e ".[mlflow]"`.
 **Log eval runs** (question sets run with `jevkit eval` or `jevkit.evals.run_eval`):
 
 ```bash
-jevkit eval datasets/r_y001_independent.json --mlflow   # the set names its PDF; --docs is optional
+jevkit eval datasets/my-evaluation.json --mlflow   # the set names its PDF; --docs is optional
 mlflow ui     # then open http://127.0.0.1:5000
 ```
 
@@ -137,8 +132,8 @@ import mlflow
 from jevkit.integrations.mlflow import jev_mlflow_scorer
 
 mlflow.genai.evaluate(
-    data=[{"inputs": {"question": "Is VS1 load-bearing?"},
-           "outputs": "No, it is a non-load-bearing steel-stud wall.",
+    data=[{"inputs": {"question": "Is F1 load-bearing?"},
+           "outputs": "No, it is a non-load-bearing test-frame wall.",
            "expectations": {"expected_response": "No"}}],
     scorers=[jev_mlflow_scorer()],
 )

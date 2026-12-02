@@ -55,7 +55,7 @@ Pillow) and no web framework, so it can be embedded anywhere.
    across pages. If yes and the collection's text fits (`max_whole_chars`, default 150k
    characters), all page texts go into one request. Otherwise the best page(s) are used.
 2. **Candidates.** Pages are ranked by BM25 keywords and by *identifier match*: tokens that mix
-   letters and digits (`AP3`, `US1`, `IE2000`) and appear on few pages. Up to
+   letters and digits (`K3`, `B1`, `IE2000`) and appear on few pages. Up to
    `max_candidates` pages with text, plus up to `max_image_candidates` pages without a text
    layer (keywords cannot rank those), become candidates; a note says when some were skipped.
 3. **Relevance.** Each candidate is checked by Jev in parallel ("does this page contain the
@@ -68,33 +68,18 @@ Pillow) and no web framework, so it can be embedded anywhere.
    ranked candidates, notes, total usage (requests, tokens, USD) and wall time, and
    `needs_review` when the answer is below the sure threshold.
 
-Cost for a question over a 15-page set (`reports/system_independent.json`): about 15 requests
-(at most 18), $0.0006 and 4 seconds (median; 1–7 s). One request with text costs about
-$0.00004–0.0001; page images cost more.
+## Evaluation and limits
 
-## Decisions and the measurements behind them
+The public examples are synthetic. Evaluate retrieval, typed answers and review thresholds on
+separate authorized sets before relying on them. A high confidence score can still be wrong.
+Page/image limits can leave material unread; callers must retain coverage notes and review flags.
+Use oracle-page runs to isolate model decisions and full-system runs to measure retrieval too.
+Keep answer keys outside document collections and generation inputs.
 
-All numbers come from the R_Y001 structural drawing set (15 pages, shipped as
-`tests/fixtures/r_y001.pdf`) and the 202 questions in `datasets/` (87 basic, 48 hard,
-67 independent). Re-run them with `jevkit eval datasets/<set>.json` (add `--oracle` to give
-Jev the right page, as in `reports/oracle_*.json`); the sets name the PDF, so no `--docs` is
-needed.
-
-| Decision | Evidence |
-|---|---|
-| Report `certainty` everywhere and flag below 0.9 | Across 250+ graded answers, every answer at certainty ≥ 0.9 was correct; all errors were below it. |
-| Default reading mode is text **and** image | Layer thicknesses, dimensions, dB and EI values in these drawings exist only as graphics (absent from the text layer). Reading both answered all 11 image-only questions; text-only answered "not stated". |
-| Choice questions get a "Not stated" option by default | Without it, Jev picked a plausible but absent value in 1 of 7 controls (p 0.62). |
-| Identifier match in ranking | Keywords alone found the right page for 48 of 55 self-contained questions, Jev relevance 51, combined with identifier match 55. |
-| Stricter whole-collection prompt | The first wording sent 18 of 67 single-item questions to whole-collection reading (scope right for 49); the current wording gets 66 of 67. |
-| `pdftotext -layout` when available, rebuilt layout otherwise | pdfium's raw text separates labels from values ("FIRE RESISTANCE:" far from "R30") and scrambles layer numbers; layout order matters for "which layer is above…" questions. |
-| Pinned model `typesafe/jev-1.14-20261014` | Reproducible results; `~typesafe/jev-latest` follows updates (set `JEVKIT_MODEL`). |
-| Images capped at 1568 px (longest side) | Jev rejects larger images ("Invalid image dimensions"). Reading accuracy was the same from 70 dpi up; it degrades at 50 dpi. |
-
-End-to-end result (system mode, 67 independent questions): 66 correct, right page found for
-66, no confidently wrong answers. With the right page given (oracle mode): 86/87, 46/48 and
-66/67 on the basic, hard and independent sets, again with no confidently wrong answers. Known weak spots: "directly above/below" wording, and
-counting across many pages (Jev is then usually unsure, which the review flag catches).
+Text plus images can expose layout facts absent from the text layer. Identifier matching can
+help retrieve exact items. Neither choice guarantees full coverage: inspect evidence pages and
+include missing-information questions in the evaluation. The model version is pinned by default;
+record provider/model/settings and corpus revision with each result.
 
 ## Jev API notes (learned by probing; not officially documented here)
 
@@ -104,7 +89,7 @@ counting across many pages (Jev is then usually unsure, which the review flag ca
   `score` (`criteria`: list of levels), `box` (`instructions`).
 * `state` may be a string, a JSON object, or a list mixing `{"type":"text"}` and
   `{"type":"image_url"}` parts.
-* 25 questions in one request worked; 10 parallel requests worked.
+* Batch size and concurrency are configurable; validate provider limits for your deployment.
 * Jev reads images as pixels (a blank page and a full drawing of the same size cost the same
   tokens); it cannot transcribe text, only judge it.
 

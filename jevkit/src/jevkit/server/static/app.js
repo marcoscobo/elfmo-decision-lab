@@ -5,10 +5,10 @@
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
   const KINDS = {
-    yesno: { icon: "i-yesno", placeholder: "Is the VS1 wall load-bearing?" },
-    choice: { icon: "i-choice", placeholder: "Which concrete class is used in the AP3 floor?" },
+    yesno: { icon: "i-yesno", placeholder: "Is the F1 wall load-bearing?" },
+    choice: { icon: "i-choice", placeholder: "Which concrete class is used in the K3 floor?" },
     scale: { icon: "i-scale", placeholder: "How warm is the climate described?" },
-    locate: { icon: "i-locate", placeholder: "Find the drawing code AP1a" },
+    locate: { icon: "i-locate", placeholder: "Find the drawing code K1a" },
   };
   const MAX_OPTIONS = 20;
   const MAX_ANSWERS = 30;
@@ -790,8 +790,8 @@
     badge.dataset.tone = result.needs_review ? "review" : "sure";
     badge.replaceChildren(icon(result.needs_review ? "i-alert" : "i-check"), result.needs_review ? "Check this" : "Sure");
     badge.title = result.needs_review
-      ? `Below ${pct(state.threshold)}: have a person (or a bigger model) check it`
-      : `At or above ${pct(state.threshold)}: in testing, answers this sure were right every time`;
+      ? `Review required: confidence is low or source coverage is incomplete`
+      : `At or above ${pct(state.threshold)}: model confidence is not proof of correctness`;
 
     if ((answer.kind === "choice" || answer.kind === "scale") && answer.probabilities) {
       const entries = Object.entries(answer.probabilities);

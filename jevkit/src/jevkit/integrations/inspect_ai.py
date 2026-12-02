@@ -14,7 +14,7 @@ Example (a complete runnable task is in ``examples/inspect_task.py``)::
 
     @task
     def qa() -> Task:
-        return Task(dataset=[Sample(input="Stud spacing of VS1?", target="c/c 300")],
+        return Task(dataset=[Sample(input="Support spacing of F1?", target="c/c 420")],
                     solver=generate(), scorer=jev_scorer())
 
 Modes:

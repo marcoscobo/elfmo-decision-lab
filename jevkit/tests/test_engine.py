@@ -30,11 +30,11 @@ from jevkit.questions import NOT_STATED_LABEL, Answer, parse_answer
 COST = 0.001
 
 SHEETS = {
-    "ap1.txt": "Sheet AP1. Roof structure: steel deck, mineral wool. Fire resistance R30.",
-    "ap2.txt": "Sheet AP2. Base floor: concrete slab on piles. Fire resistance R60.",
-    "vs4.txt": "Sheet VS4. Partition wall against the AHU room. Sound insulation 44 dB.",
-    "us1.txt": "Sheet US1. External wall: steel-wool-steel panel. U-value 0.17 W/m2K.",
-    "kk1.txt": "Sheet KK1. Suspended ceiling with acoustic panels in the shop area.",
+    "k1.txt": "Sheet K1. Synthetic roof sample: foam board, paper. Fire resistance R45.",
+    "k2.txt": "Sheet K2. Synthetic floor sample: cardboard base. Fire resistance R75.",
+    "f4.txt": "Sheet F4. Synthetic wall sample beside test station. Sound insulation 57 dB.",
+    "b1.txt": "Sheet B1. Synthetic panel sample: wood-foam-wood. U-value 0.23 W/m2K.",
+    "z1.txt": "Sheet Z1. Synthetic ceiling sample with painted dots.",
 }
 
 
@@ -62,7 +62,7 @@ def attempt(question: Question, raw: dict[str, Any], name: str = "p") -> Attempt
 # -- scope ----------------------------------------------------------------------
 
 async def test_auto_scope_reads_everything_when_the_question_is_about_the_whole_set() -> None:
-    question = Question.choice("How many sheets have fire resistance R30 or more?",
+    question = Question.choice("How many sheets have fire resistance R45 or more?",
                                ["1", "2", "3"])
     jev = FakeJev(whole=0.95, cost=COST, answer=lambda text, q: choose(q, "2", 0.96))
     result = await engine(jev).ask(sheets(), question)
@@ -83,8 +83,8 @@ async def test_auto_scope_reads_everything_when_the_question_is_about_the_whole_
 
 
 async def test_auto_scope_uses_pages_when_the_probe_says_no() -> None:
-    jev = FakeJev(whole=0.1, relevance=lambda t: 0.9 if "VS4" in t else 0.05)
-    result = await engine(jev).ask(sheets(), Question.yesno("Is the VS4 wall 44 dB?"))
+    jev = FakeJev(whole=0.1, relevance=lambda t: 0.9 if "F4" in t else 0.05)
+    result = await engine(jev).ask(sheets(), Question.yesno("Is the F4 wall 57 dB?"))
     assert result.scope is Scope.PAGE
     assert result.notes == []
     assert len(jev.calls_of("scope")) == 1
@@ -93,8 +93,8 @@ async def test_auto_scope_uses_pages_when_the_probe_says_no() -> None:
 
 async def test_auto_scope_falls_back_to_pages_when_the_set_is_too_large() -> None:
     settings = Settings(max_whole_chars=100)
-    jev = FakeJev(settings, whole=0.95, relevance=lambda t: 0.9 if "R30" in t else 0.1)
-    result = await engine(jev).ask(sheets(settings), Question.yesno("How many sheets say R30?"))
+    jev = FakeJev(settings, whole=0.95, relevance=lambda t: 0.9 if "R45" in t else 0.1)
+    result = await engine(jev).ask(sheets(settings), Question.yesno("How many sheets say R45?"))
     assert result.scope is Scope.PAGE
     assert any("too large to read at once" in n for n in result.notes)
     assert len(jev.calls_of("relevance")) == len(SHEETS)
@@ -106,8 +106,8 @@ async def test_scope_probe_is_cached_per_question_text() -> None:
     jev = FakeJev(whole=0.95)
     eng = engine(jev)
     collection = sheets()
-    await eng.ask(collection, Question.yesno("How many sheets say R30?"))
-    result = await eng.ask(collection, Question.yesno("  how many SHEETS   say R30?"))
+    await eng.ask(collection, Question.yesno("How many sheets say R45?"))
+    result = await eng.ask(collection, Question.yesno("  how many SHEETS   say R45?"))
     assert len(jev.calls_of("scope")) == 1
     assert result.scope is Scope.ALL
     assert result.usage.requests == 1  # the cached probe costs nothing
@@ -115,7 +115,7 @@ async def test_scope_probe_is_cached_per_question_text() -> None:
 
 async def test_explicit_all_scope_skips_the_probe() -> None:
     jev = FakeJev(whole=0.0)
-    result = await engine(jev).ask(sheets(), Question.yesno("Any R60?"),
+    result = await engine(jev).ask(sheets(), Question.yesno("Any R75?"),
                                    AskOptions(scope=Scope.ALL))
     assert result.scope is Scope.ALL
     assert jev.calls_of("scope") == []
@@ -124,7 +124,7 @@ async def test_explicit_all_scope_skips_the_probe() -> None:
 async def test_explicit_all_scope_that_is_too_large_uses_pages() -> None:
     settings = Settings(max_whole_chars=100)
     jev = FakeJev(settings)
-    result = await engine(jev).ask(sheets(settings), Question.yesno("Any R60?"),
+    result = await engine(jev).ask(sheets(settings), Question.yesno("Any R75?"),
                                    AskOptions(scope=Scope.ALL))
     assert result.scope is Scope.PAGE
     assert any("too large to read in one request" in n for n in result.notes)
@@ -132,7 +132,7 @@ async def test_explicit_all_scope_that_is_too_large_uses_pages() -> None:
 
 async def test_explicit_page_scope_skips_the_probe() -> None:
     jev = FakeJev(whole=1.0)
-    result = await engine(jev).ask(sheets(), Question.yesno("How many sheets say R30?"),
+    result = await engine(jev).ask(sheets(), Question.yesno("How many sheets say R45?"),
                                    AskOptions(scope=Scope.PAGE))
     assert result.scope is Scope.PAGE
     assert jev.calls_of("scope") == []
@@ -174,6 +174,8 @@ async def test_all_scope_includes_at_most_20_page_images() -> None:
     # Evidence lists only the pages Jev was actually shown.
     assert [r.doc_name for r in result.evidence] == [f"scan{i:02}.png" for i in range(20)]
     assert result.attempts[0].pages == result.evidence
+    assert result.answer.sure
+    assert result.needs_review  # a sure model has still not seen the whole collection
 
 
 async def test_all_scope_image_mode_keeps_text_files() -> None:
@@ -191,6 +193,22 @@ async def test_all_scope_image_mode_keeps_text_files() -> None:
     assert result.notes == []
 
 
+async def test_truncated_images_need_review_even_when_short_ocr_text_was_sent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Engine, "MAX_ALL_IMAGES", 1)
+    collection = Collection.from_files(
+        [("first.png", png_bytes()), ("second.png", png_bytes())])
+    for page in collection.pages:
+        page.text = "Scan label"  # incomplete OCR, below the usable-text threshold
+        assert not page.has_text
+    result = await engine(FakeJev()).ask(collection, Question.yesno("Are all samples blue?"),
+                                         AskOptions(scope=Scope.ALL, mode=Mode.AUTO))
+    assert len(result.evidence) == 2  # both labels were sent, but only one full image
+    assert result.answer.sure
+    assert result.needs_review
+    assert any("Only the first 1 of 2" in note for note in result.notes)
+
+
 async def test_all_scope_text_mode_leaves_out_pages_without_text() -> None:
     collection = Collection.from_files(
         [("notes.txt", ("Notes about the plans. " * 4).encode()), ("plan.png", png_bytes())],
@@ -201,6 +219,8 @@ async def test_all_scope_text_mode_leaves_out_pages_without_text() -> None:
     assert [r.doc_name for r in result.evidence] == ["notes.txt"]
     assert any("not read" in n and "plan.png" in n and "mode auto or image" in n
                for n in result.notes)
+    assert result.answer.sure
+    assert result.needs_review
 
 
 async def test_all_scope_empty_text_file_is_neither_evidence_nor_a_note() -> None:
@@ -265,7 +285,7 @@ async def test_locate_with_all_scope_falls_back_to_the_best_page() -> None:
 async def test_locate_ignores_text_files_in_a_mixed_collection() -> None:
     # The text file matches the question's words best, but a box needs a page image.
     collection = Collection.from_files(
-        [("notes.txt", ("The sound insulation requirement is 44 dB. " * 3).encode()),
+        [("notes.txt", ("The sound insulation requirement is 57 dB. " * 3).encode()),
          ("plan.png", png_bytes())], settings=Settings())
     jev = FakeJev(relevance=lambda t: 0.95 if "sound" in t else 0.3,
                   answer=lambda text, q: BOX)
@@ -279,17 +299,17 @@ async def test_locate_ignores_text_files_in_a_mixed_collection() -> None:
 # -- finding pages and follow-up attempts ---------------------------------------
 
 async def test_best_page_is_found_and_read() -> None:
-    question = Question.yesno("Is the sound insulation of the VS4 partition wall 44 dB?")
-    jev = FakeJev(relevance=lambda t: 0.95 if "VS4" in t else 0.05,
-                  answer=lambda text, q: yes(0.97 if "44 dB" in text else 0.5))
+    question = Question.yesno("Is the sound insulation of the F4 partition wall 57 dB?")
+    jev = FakeJev(relevance=lambda t: 0.95 if "F4" in t else 0.05,
+                  answer=lambda text, q: yes(0.97 if "57 dB" in text else 0.5))
     result = await engine(jev).ask(sheets(), question, AskOptions(scope=Scope.PAGE))
     assert result.answer.label == "Yes"
     assert result.needs_review is False
     assert result.read_as == "text"
-    assert [r.doc_name for r in result.evidence] == ["vs4.txt"]
+    assert [r.doc_name for r in result.evidence] == ["f4.txt"]
     assert result.evidence[0].relevance == pytest.approx(0.95)
     assert result.evidence[0].identifier_match == 1.0
-    assert result.candidates[0].doc_name == "vs4.txt"
+    assert result.candidates[0].doc_name == "f4.txt"
     assert len(result.candidates) == len(SHEETS)
     assert len(result.attempts) == 1
     assert result.seconds >= 0
@@ -317,24 +337,24 @@ async def test_max_attempts_one_never_follows_up() -> None:
 
 
 async def test_follow_up_skips_pages_with_low_relevance() -> None:
-    jev = FakeJev(relevance=lambda t: 0.95 if "VS4" in t else 0.05,
+    jev = FakeJev(relevance=lambda t: 0.95 if "F4" in t else 0.05,
                   answer=lambda text, q: yes(0.6))
-    result = await engine(jev).ask(sheets(), Question.yesno("Is the VS4 wall 44 dB?"),
+    result = await engine(jev).ask(sheets(), Question.yesno("Is the F4 wall 57 dB?"),
                                    AskOptions(scope=Scope.PAGE))
     assert len(result.attempts) == 1
     assert result.needs_review is True
 
 
 async def test_follow_up_still_tries_pages_naming_the_item() -> None:
-    collection = sheets(**{"vs7.txt": "Sheet VS7. Partition wall, wet rooms. Tiles on both sides.",
-                           "vs8.txt": "Sheet VS8. Partition wall. Board with mineral wool."})
-    question = Question.yesno("Are the VS7 and VS8 partition walls tiled?")
-    jev = FakeJev(relevance=lambda t: 0.9 if "VS7" in t else 0.05,
+    collection = sheets(**{"f7.txt": "Sheet F7. Synthetic wall sample. Blue labels on both sides.",
+                           "f8.txt": "Sheet F8. Synthetic wall sample. Board with cotton wool."})
+    question = Question.yesno("Are the F7 and F8 sample walls labelled?")
+    jev = FakeJev(relevance=lambda t: 0.9 if "F7" in t else 0.05,
                   answer=lambda text, q: yes(0.6))
     result = await engine(jev).ask(collection, question, AskOptions(scope=Scope.PAGE))
     tried = [a.pages[0].doc_name for a in result.attempts]
-    # VS8 has low relevance but carries a code from the question; unrelated sheets are skipped
-    assert tried == ["vs7.txt", "vs8.txt"]
+    # F8 has low relevance but carries a code from the question; unrelated sheets are skipped
+    assert tried == ["f7.txt", "f8.txt"]
 
 
 async def test_follow_up_skips_a_low_relevance_page_and_tries_the_next_relevant_one() -> None:
@@ -364,17 +384,17 @@ async def test_follow_up_skips_a_low_relevance_page_and_tries_the_next_relevant_
 
 async def test_not_stated_on_one_page_then_answered_on_the_next() -> None:
     question = Question.choice("What is the sound insulation requirement of the partition wall?",
-                               ["35 dB", "44 dB"])
+                               ["41 dB", "57 dB"])
     texts = {"a.txt": "Partition wall type A. Sound insulation requirement: see other sheet.",
-             "b.txt": "Partition wall type B. Sound insulation requirement 44 dB."}
+             "b.txt": "Partition wall type B. Sound insulation requirement 57 dB."}
 
     def respond(text: str, q: Question) -> dict[str, Any]:
-        return choose(q, "44 dB" if "44 dB" in text else NOT_STATED_LABEL, 0.95)
+        return choose(q, "57 dB" if "57 dB" in text else NOT_STATED_LABEL, 0.95)
 
     jev = FakeJev(relevance=lambda t: 0.9 if "type A" in t else 0.8, answer=respond)
     result = await engine(jev).ask(text_collection(texts), question, AskOptions(scope=Scope.PAGE))
     assert [a.pages[0].doc_name for a in result.attempts] == ["a.txt", "b.txt"]
-    assert result.answer.label == "44 dB"
+    assert result.answer.label == "57 dB"
     assert result.evidence[0].doc_name == "b.txt"
     assert result.needs_review is False
 
@@ -382,7 +402,7 @@ async def test_not_stated_on_one_page_then_answered_on_the_next() -> None:
 async def test_max_candidates_limits_relevance_checks() -> None:
     settings = Settings(max_candidates=2)
     jev = FakeJev(settings)
-    await engine(jev).ask(sheets(settings), Question.yesno("Is the VS4 wall 44 dB?"),
+    await engine(jev).ask(sheets(settings), Question.yesno("Is the F4 wall 57 dB?"),
                           AskOptions(scope=Scope.PAGE))
     assert len(jev.calls_of("relevance")) == 2
 
@@ -392,7 +412,7 @@ async def test_image_only_pages_are_always_candidates() -> None:
         [*((n, t.encode()) for n, t in SHEETS.items()), ("scan.png", png_bytes())],
         settings=Settings(max_candidates=1))
     jev = FakeJev(collection.settings)
-    await engine(jev).ask(collection, Question.yesno("Is the VS4 wall 44 dB?"),
+    await engine(jev).ask(collection, Question.yesno("Is the F4 wall 57 dB?"),
                           AskOptions(scope=Scope.PAGE))
     checked = jev.calls_of("relevance")
     assert len(checked) == 2  # the best text page plus the image-only page
@@ -479,10 +499,10 @@ async def test_pages_with_very_little_text_are_still_candidates() -> None:
 async def test_one_candidate_left_skips_relevance() -> None:
     settings = Settings(max_candidates=1)
     jev = FakeJev(settings)
-    result = await engine(jev).ask(sheets(settings), Question.yesno("Is the VS4 wall 44 dB?"),
+    result = await engine(jev).ask(sheets(settings), Question.yesno("Is the F4 wall 57 dB?"),
                                    AskOptions(scope=Scope.PAGE))
     assert jev.calls_of("relevance") == []
-    assert result.evidence[0].doc_name == "vs4.txt"  # chosen by keywords and identifier
+    assert result.evidence[0].doc_name == "f4.txt"  # chosen by keywords and identifier
 
 
 async def test_no_relevant_page_adds_a_note() -> None:
@@ -492,16 +512,16 @@ async def test_no_relevant_page_adds_a_note() -> None:
     assert any("No page looked clearly relevant" in n for n in result.notes)
 
 
-async def test_drawing_set_question_finds_page_14(r_y001: Collection) -> None:
-    question = Question.choice("What is the sound insulation requirement of the VS4 wall?",
-                               ["35 dB", "44 dB", "48 dB"])
+async def test_drawing_set_question_finds_page_14(synthetic_manual: Collection) -> None:
+    question = Question.choice("What is the sound insulation requirement of the F4 wall?",
+                               ["41 dB", "57 dB", "63 dB"])
 
     def respond(text: str, q: Question) -> dict[str, Any]:
-        stated = "Requirement ? dB" not in text
-        return choose(q, "44 dB" if stated else NOT_STATED_LABEL, 0.93)
+        stated = "NOISE RATING: Requirement ? dB" not in text
+        return choose(q, "57 dB" if stated else NOT_STATED_LABEL, 0.93)
 
-    jev = FakeJev(whole=0.05, relevance=lambda t: 0.9 if "VS4" in t else 0.1, answer=respond)
-    result = await engine(jev).ask(r_y001, question, AskOptions(mode=Mode.TEXT))
+    jev = FakeJev(whole=0.05, relevance=lambda t: 0.9 if "F4" in t else 0.1, answer=respond)
+    result = await engine(jev).ask(synthetic_manual, question, AskOptions(mode=Mode.TEXT))
     assert result.evidence[0].page_number == 14
     assert result.answer.not_stated is True
     assert result.answer.label == NOT_STATED_LABEL
@@ -513,24 +533,24 @@ async def test_drawing_set_question_finds_page_14(r_y001: Collection) -> None:
 
 async def test_page_ids_restrict_the_search() -> None:
     collection = sheets()
-    chosen = [page_named(collection, "ap1.txt").id, page_named(collection, "us1.txt").id]
+    chosen = [page_named(collection, "k1.txt").id, page_named(collection, "b1.txt").id]
     jev = FakeJev(relevance=lambda t: 0.5)
     result = await engine(jev).ask(
-        collection, Question.yesno("Is the VS4 wall 44 dB?"),
+        collection, Question.yesno("Is the F4 wall 57 dB?"),
         AskOptions(page_ids=[*chosen, chosen[0]], scope=Scope.PAGE))
     assert len(jev.calls_of("relevance")) == 2  # duplicates removed
     assert {c.page_id for c in result.candidates} == set(chosen)
-    assert all("VS4" not in c.text for c in jev.calls)
+    assert all("F4" not in c.text for c in jev.calls)
 
 
 async def test_page_ids_with_all_scope_read_only_those_pages() -> None:
     collection = sheets()
-    chosen = [page_named(collection, "ap1.txt").id, page_named(collection, "ap2.txt").id]
+    chosen = [page_named(collection, "k1.txt").id, page_named(collection, "k2.txt").id]
     jev = FakeJev()
-    result = await engine(jev).ask(collection, Question.yesno("Any R60?"),
+    result = await engine(jev).ask(collection, Question.yesno("Any R75?"),
                                    AskOptions(page_ids=chosen, scope=Scope.ALL))
     (call,) = jev.calls_of("answer")
-    assert "AP1" in call.text and "AP2" in call.text and "VS4" not in call.text
+    assert "K1" in call.text and "K2" in call.text and "F4" not in call.text
     assert [r.page_id for r in result.evidence] == chosen
 
 
@@ -542,8 +562,8 @@ async def test_unknown_page_id_is_not_found() -> None:
 
 async def test_single_page_skips_relevance_and_scope_probe() -> None:
     jev = FakeJev(whole=1.0, cost=COST)
-    collection = text_collection({"one.txt": SHEETS["vs4.txt"]})
-    result = await engine(jev).ask(collection, Question.yesno("Is it 44 dB?"))
+    collection = text_collection({"one.txt": SHEETS["f4.txt"]})
+    result = await engine(jev).ask(collection, Question.yesno("Is it 57 dB?"))
     assert [c.kind for c in jev.calls] == ["answer"]
     assert result.scope is Scope.PAGE
     assert result.candidates[0].relevance is None
@@ -553,8 +573,8 @@ async def test_single_page_skips_relevance_and_scope_probe() -> None:
 async def test_single_selected_page_skips_relevance() -> None:
     collection = sheets()
     jev = FakeJev(whole=1.0)
-    await engine(jev).ask(collection, Question.yesno("Is it 44 dB?"),
-                          AskOptions(page_ids=[page_named(collection, "vs4.txt").id]))
+    await engine(jev).ask(collection, Question.yesno("Is it 57 dB?"),
+                          AskOptions(page_ids=[page_named(collection, "f4.txt").id]))
     assert [c.kind for c in jev.calls] == ["answer"]
 
 
@@ -571,17 +591,17 @@ async def test_empty_collection_is_an_error() -> None:
     (Mode.TEXT, "text", False, True),
     (Mode.IMAGE, "image", True, False),
 ])
-async def test_reading_modes_on_a_pdf_page(r_y001: Collection, mode: Mode, read_as: str,
+async def test_reading_modes_on_a_pdf_page(synthetic_manual: Collection, mode: Mode, read_as: str,
                                            has_image: bool, has_body: bool) -> None:
     jev = FakeJev()
-    page = r_y001.pages[13]
-    result = await engine(jev).ask(r_y001, Question.yesno("Is VS4 load-bearing?"),
+    page = synthetic_manual.pages[13]
+    result = await engine(jev).ask(synthetic_manual, Question.yesno("Is F4 load-bearing?"),
                                    AskOptions(page_ids=[page.id], mode=mode))
     assert result.read_as == read_as
     (call,) = jev.calls
     assert call.has_image is has_image
     assert call.text.startswith(page.header)
-    assert ("Requirement ? dB" in call.text) is has_body
+    assert ("NOISE RATING: Requirement ? dB" in call.text) is has_body
 
 
 async def test_image_only_page_is_read_as_image_even_in_text_mode() -> None:
@@ -633,7 +653,7 @@ def test_pick_not_stated_only_when_nothing_better() -> None:
 ])
 async def test_needs_review_for_yes_no(raw_of: Any, needs_review: bool) -> None:
     jev = FakeJev(answer=lambda text, q: raw_of(q))
-    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["vs4.txt"]}), YESNO)
+    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["f4.txt"]}), YESNO)
     assert result.needs_review is needs_review
 
 
@@ -646,7 +666,7 @@ async def test_needs_review_for_yes_no(raw_of: Any, needs_review: bool) -> None:
 async def test_needs_review_for_choice(label: str, confidence: float,
                                        needs_review: bool) -> None:
     jev = FakeJev(answer=lambda text, q: choose(q, label, confidence))
-    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["vs4.txt"]}), CHOICE)
+    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["f4.txt"]}), CHOICE)
     assert result.needs_review is needs_review
     assert result.answer.not_stated is (label == NOT_STATED_LABEL)
 
@@ -654,7 +674,7 @@ async def test_needs_review_for_choice(label: str, confidence: float,
 async def test_needs_review_follows_the_sure_threshold() -> None:
     settings = Settings(sure_threshold=0.6)
     jev = FakeJev(settings, answer=lambda text, q: yes(0.7))
-    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["vs4.txt"]}, settings),
+    result = await engine(jev).ask(text_collection({"a.txt": SHEETS["f4.txt"]}, settings),
                                    YESNO)
     assert result.needs_review is False
 
@@ -664,19 +684,19 @@ async def test_needs_review_follows_the_sure_threshold() -> None:
 # -- long questions and unexpected errors ------------------------------------------
 
 async def test_long_question_does_not_break_the_relevance_probe() -> None:
-    question = Question.yesno("Is the VS4 wall 44 dB? " + "Please check carefully. " * 165)
+    question = Question.yesno("Is the F4 wall 57 dB? " + "Please check carefully. " * 165)
     assert 3912 <= len(question.text) <= 4000
-    jev = FakeJev(relevance=lambda t: 0.95 if "VS4" in t else 0.05)
+    jev = FakeJev(relevance=lambda t: 0.95 if "F4" in t else 0.05)
     result = await engine(jev).ask(sheets(), question, AskOptions(scope=Scope.PAGE))
-    assert result.evidence[0].doc_name == "vs4.txt"
+    assert result.evidence[0].doc_name == "f4.txt"
     assert all(len(c.question.text) <= 4000 for c in jev.calls)
 
 
 async def test_long_query_does_not_break_the_relevance_probe() -> None:
-    jev = FakeJev(relevance=lambda t: 0.95 if "VS4" in t else 0.05)
-    result = await engine(jev).ask(sheets(), Question.yesno("Is it 44 dB?"),
-                                   AskOptions(scope=Scope.PAGE, query="VS4 wall " * 2000))
-    assert result.evidence[0].doc_name == "vs4.txt"
+    jev = FakeJev(relevance=lambda t: 0.95 if "F4" in t else 0.05)
+    result = await engine(jev).ask(sheets(), Question.yesno("Is it 57 dB?"),
+                                   AskOptions(scope=Scope.PAGE, query="F4 wall " * 2000))
+    assert result.evidence[0].doc_name == "f4.txt"
 
 
 async def test_validation_error_becomes_a_request_error_with_usage(
@@ -690,7 +710,7 @@ async def test_validation_error_becomes_a_request_error_with_usage(
     monkeypatch.setattr(engine_module, "judge_relevance", broken_relevance)
     jev = FakeJev(whole=0.1, cost=COST)
     with pytest.raises(JevRequestError, match="could not be asked") as info:
-        await engine(jev).ask(sheets(), Question.yesno("Is the VS4 wall 44 dB?"))
+        await engine(jev).ask(sheets(), Question.yesno("Is the F4 wall 57 dB?"))
     assert info.value.usage.requests == 1  # the scope probe was paid for
     assert info.value.usage.cost == pytest.approx(COST)
 
@@ -701,7 +721,7 @@ async def test_unexpected_error_carries_usage() -> None:
 
     jev = FakeJev(whole=0.1, cost=COST, answer=answer)
     with pytest.raises(KeyError) as info:
-        await engine(jev).ask(sheets(), Question.yesno("Is the VS4 wall 44 dB?"))
+        await engine(jev).ask(sheets(), Question.yesno("Is the F4 wall 57 dB?"))
     usage = info.value.usage  # type: ignore[attr-defined]
     assert usage.requests == 1 + len(SHEETS)  # scope probe and relevance checks
 

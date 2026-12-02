@@ -12,10 +12,10 @@ Question sets are JSON files in either of two shapes.
 Simple (one question per item; ``page`` optional, used for the page-hit score)::
 
     {"pdf": "drawings.pdf",
-     "questions": [{"id": "q1", "kind": "yesno", "text": "Is VS1 load-bearing?",
+     "questions": [{"id": "q1", "kind": "yesno", "text": "Is F1 load-bearing?",
                     "expect": "no", "page": 11, "level": "lookup"}]}
 
-Grouped (the format of the R_Y001 sets: cases with a page, ``as`` and questions)::
+Grouped (cases with a page, ``as`` and questions)::
 
     {"pdf": "...", "option_sets": {...},
      "cases": [{"id": "P02", "page": 2, "as": "text",

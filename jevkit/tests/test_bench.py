@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import FAKE_KEY, R_Y001_PDF, FakeJev, choose, needs_pdf, yes
+from conftest import FAKE_KEY, SYNTHETIC_PDF, FakeJev, choose, needs_pdf, yes
 
 from jevkit.bench import (
     CHAT_URL,
@@ -38,28 +38,29 @@ from jevkit.errors import ConfigError, JevAuthError
 from jevkit.evals import EvalItem, EvalSet
 from jevkit.questions import Question, QuestionKind
 
-# -- a small set on the R_Y001 fixture -----------------------------------------------------
+# -- a small set on the synthetic fixture -----------------------------------------------------
 
-CLASSES = ["C30/37 XC2", "C35/45 XC4 XF3", "C25/30"]
+CLASSES = ["Matte green", "Brushed blue", "Gloss white"]
 
 
 def make_set(name: str = "mini") -> EvalSet:
     items = [
-        EvalItem(id="p4/class", question=Question.choice("Concrete class of the AP3 slab?",
-                                                         CLASSES), expect="C35/45 XC4 XF3",
+        EvalItem(id="p4/class", question=Question.choice("Which finish is used on sample K3?",
+                                                         CLASSES), expect="Brushed blue",
                  level="lookup", page=4),
-        EvalItem(id="p4/fabric", question=Question.yesno("Does AP3 have a filter fabric?"),
+        EvalItem(id="p4/marker", question=Question.yesno("Does sample K3 include a blue marker?"),
                  expect="yes", level="lookup", page=4),
-        EvalItem(id="p2/radon", question=Question.yesno("Is radon extraction designed here?"),
+        EvalItem(id="p2/orange", question=Question.yesno("Is an orange marker specified here?"),
                  expect="no", level="missing", page=2),
         EvalItem(id="nopage", question=Question.yesno("Anything?"), expect="yes"),
     ]
-    return EvalSet(name=name, pdf=str(R_Y001_PDF), items=items)
+    return EvalSet(name=name, pdf=str(SYNTHETIC_PDF), items=items)
 
 
 #: What the fake Jev believes; judge questions are answered from it too.
-TRUTH = {"Concrete class of the AP3 slab?": "C35/45 XC4 XF3",
-         "Does AP3 have a filter fabric?": "Yes", "Is radon extraction designed here?": "No"}
+TRUTH = {"Which finish is used on sample K3?": "Brushed blue",
+         "Does sample K3 include a blue marker?": "Yes",
+         "Is an orange marker specified here?": "No"}
 
 
 def jev_answer(text: str, question: Question) -> dict[str, Any]:
@@ -97,9 +98,9 @@ class FakeLLM:
                                                          seconds=2.0))
 
 
-GOOD_LLM = {"Concrete class of the AP3 slab?": ("B", 0.95),
-            "Does AP3 have a filter fabric?": ("yes", 0.9),
-            "Is radon extraction designed here?": ("yes", 0.97)}  # wrong and sure
+GOOD_LLM = {"Which finish is used on sample K3?": ("B", 0.95),
+            "Does sample K3 include a blue marker?": ("yes", 0.9),
+            "Is an orange marker specified here?": ("yes", 0.97)}  # wrong and sure
 
 
 @needs_pdf
@@ -109,16 +110,16 @@ async def test_run_bench_scores_both_systems_and_judges() -> None:
     report = await run_bench([make_set()], llms=["m/one"], client=jev, llm_client=llm,
                              max_cost=1.0)
     rows = {r.id: r for r in report.rows}
-    assert set(rows) == {"mini/p4/class", "mini/p4/fabric", "mini/p2/radon"}
+    assert set(rows) == {"mini/p4/class", "mini/p4/marker", "mini/p2/orange"}
     assert any("without a single page" in n for n in report.notes)
     assert all(r.answers[JEV].correct for r in rows.values())
-    assert rows["mini/p4/class"].answers["m/one"].got == "C35/45 XC4 XF3"
+    assert rows["mini/p4/class"].answers["m/one"].got == "Brushed blue"
     assert rows["mini/p4/class"].answers["m/one"].correct
-    radon = rows["mini/p2/radon"].answers["m/one"]
-    assert radon.got == "Yes" and not radon.correct and radon.sure
+    orange = rows["mini/p2/orange"].answers["m/one"]
+    assert orange.got == "Yes" and not orange.correct and orange.sure
     # cost is shared out over the page's questions
     assert rows["mini/p4/class"].answers["m/one"].cost == pytest.approx(0.005)
-    assert rows["mini/p2/radon"].answers["m/one"].cost == pytest.approx(0.01)
+    assert rows["mini/p2/orange"].answers["m/one"].cost == pytest.approx(0.01)
 
     m = report.metrics()
     assert m["systems"][JEV]["accuracy"] == 1.0
@@ -132,11 +133,11 @@ async def test_run_bench_scores_both_systems_and_judges() -> None:
     judge = m["judge"]
     assert judge["key"]["accuracy"] == 1.0 and judge["wrong"]["accuracy"] == 1.0
     assert judge["llm"]["wrong_answers"] == 1 and judge["llm"]["wrong_flagged"] == 1.0
-    radon_checks = {c.source: c for c in rows["mini/p2/radon"].judged}
-    assert radon_checks["m/one"].verdict == "fail" and not radon_checks["m/one"].truth
+    orange_checks = {c.source: c for c in rows["mini/p2/orange"].judged}
+    assert orange_checks["m/one"].verdict == "fail" and not orange_checks["m/one"].truth
     # The LLM's "Yes" is the same text as the wrong answer: one Jev question for both.
     judge_questions = [c.question.text for c in jev.calls if c.question.text.startswith(
-        "Question: Is radon")]
+        "Question: Is an orange")]
     assert len(judge_questions) == len(set(judge_questions)) == 2
     assert m["suspect_keys"] == []
 
@@ -174,6 +175,56 @@ async def test_spending_cap_stops_llm_pages_for_every_model_together() -> None:
     assert any("spending cap" in n for n in report.notes)
     assert all(JEV in r.answers for r in report.rows)  # Jev still answered everything
     assert report.options["llm_pages_answered"] == 1
+
+
+@needs_pdf
+@pytest.mark.parametrize("cap", [0.0, 0.0001])
+async def test_cap_too_small_for_one_jev_request_makes_no_paid_calls(cap: float) -> None:
+    jev = FakeJev(answer=jev_answer)
+    llm = FakeLLM(GOOD_LLM)
+    report = await run_bench([make_set()], llms=["m/one"], client=jev, llm_client=llm,
+                             max_cost=cap, concurrency=4)
+    assert jev.calls == []
+    assert llm.calls == []
+    assert report.options["spent"] == 0
+    assert report.metrics()["cost_usd"] == 0
+
+
+@needs_pdf
+async def test_concurrent_jev_requests_reserve_their_estimates() -> None:
+    jev = FakeJev(answer=jev_answer, cost=0.0002)
+    report = await run_bench([many_pages()], client=jev, max_cost=0.0002, judge=False,
+                             concurrency=4)
+    assert jev.total_usage.requests == 1
+    assert report.options["spent"] == pytest.approx(0.0002)
+
+
+@needs_pdf
+@pytest.mark.parametrize("system", [JEV, "m/one"])
+async def test_billed_failures_keep_cost_in_rows_and_model_metrics(system: str) -> None:
+    from jevkit.errors import JevServiceError
+
+    class FailedJev(FakeJev):
+        async def ask_many(self, *args: Any) -> Any:
+            error = JevServiceError("An answered batch could not be decoded.")
+            error.usage = Usage(requests=1, cost=0.03)
+            raise error
+
+    class FailedLLM(FakeLLM):
+        async def answer_page(self, *args: Any) -> Any:
+            error = JevServiceError("The answer timed out after being sent.")
+            error.maybe_billed = 1
+            raise error
+
+    jev = FailedJev() if system == JEV else FakeJev(answer=jev_answer)
+    llm = FailedLLM({}, estimate=0.03)
+    report = await run_bench([make_set()], client=jev, llms=[] if system == JEV else [system],
+                             llm_client=llm, judge=False, max_cost=1, concurrency=1)
+    rows = [r for r in report.rows if system in r.answers]
+    assert rows and all(r.answers[system].error for r in rows)
+    assert sum(r.answers[system].cost for r in rows) == pytest.approx(0.06)
+    assert report.usage[system].cost == pytest.approx(0.06)
+    assert report.metrics()["systems"][system]["cost_usd"] == pytest.approx(0.06)
 
 
 @needs_pdf
@@ -218,11 +269,11 @@ async def test_llm_error_is_recorded_per_question_and_jev_keeps_going() -> None:
 
 @needs_pdf
 async def test_missing_llm_answer_is_an_error_not_a_wrong_answer() -> None:
-    llm = FakeLLM({"Concrete class of the AP3 slab?": ("B", 0.9)})
+    llm = FakeLLM({"Which finish is used on sample K3?": ("B", 0.9)})
     report = await run_bench([make_set()], llms=["m/one"], client=FakeJev(answer=jev_answer),
                              llm_client=llm, max_cost=1.0, judge=False)
-    fabric = next(r for r in report.rows if r.id == "mini/p4/fabric")
-    assert fabric.answers["m/one"].error and not fabric.answers["m/one"].correct
+    marker = next(r for r in report.rows if r.id == "mini/p4/marker")
+    assert marker.answers["m/one"].error and not marker.answers["m/one"].correct
 
 
 @needs_pdf
@@ -248,17 +299,17 @@ def item(kind: QuestionKind, expect: str = "yes") -> EvalItem:
     if kind is QuestionKind.CHOICE:
         return EvalItem(id="x", question=Question.choice("Class?", CLASSES), expect=expect)
     if kind is QuestionKind.LOCATE:
-        return EvalItem(id="x", question=Question.locate("Find AP3"), expect="AP3")
+        return EvalItem(id="x", question=Question.locate("Find sample K3"), expect="sample K3")
     return EvalItem(id="x", question=Question.yesno("Is it?"), expect=expect)
 
 
 @pytest.mark.parametrize("raw, label", [
-    ("B", "C35/45 XC4 XF3"), ("b", "C35/45 XC4 XF3"), ("(B)", "C35/45 XC4 XF3"),
-    ("B) C35/45 XC4 XF3", "C35/45 XC4 XF3"), ("c35/45 xc4 xf3", "C35/45 XC4 XF3"),
+    ("B", "Brushed blue"), ("b", "Brushed blue"), ("(B)", "Brushed blue"),
+    ("B) Brushed blue", "Brushed blue"), ("brushed blue", "Brushed blue"),
     ("Z", "Z"), ("something else", "something else"),
 ])
 def test_read_choice_answers(raw: str, label: str) -> None:
-    assert read_llm_answer(item(QuestionKind.CHOICE, "C35/45 XC4 XF3"), raw)[0] == label
+    assert read_llm_answer(item(QuestionKind.CHOICE, "Brushed blue"), raw)[0] == label
 
 
 @pytest.mark.parametrize("raw, label", [("yes", "Yes"), ("Yes.", "Yes"), ("NO", "No"),
@@ -268,8 +319,8 @@ def test_read_yesno_answers(raw: str, label: str) -> None:
 
 
 def test_choice_offers_the_not_stated_option_when_jev_gets_it() -> None:
-    question = Question.choice("Class?", ["C25/30", "C30/37"], allow_not_stated=True)
-    block, ids = question_block([EvalItem(id="x", question=question, expect="C25/30")])
+    question = Question.choice("Class?", ["Gloss white", "Matte green"], allow_not_stated=True)
+    block, ids = question_block([EvalItem(id="x", question=question, expect="Gloss white")])
     assert "C) Not stated in the material" in block
     assert list(ids) == ["q1"]
 
@@ -307,10 +358,10 @@ def test_parse_json_reply(text: str) -> None:
 
 
 def test_wrong_and_key_answers() -> None:
-    choice = item(QuestionKind.CHOICE, "C25/30")
-    assert key_answer(choice) == "C25/30"
+    choice = item(QuestionKind.CHOICE, "Gloss white")
+    assert key_answer(choice) == "Gloss white"
     wrong = wrong_answer(choice)
-    assert wrong in CLASSES and wrong != "C25/30"
+    assert wrong in CLASSES and wrong != "Gloss white"
     assert wrong_answer(choice) == wrong  # deterministic
     assert wrong_answer(item(QuestionKind.YESNO, "yes")) == "No"
     assert key_answer(item(QuestionKind.YESNO, "no")) == "No"
@@ -356,7 +407,7 @@ def chat_reply(content: str, cost: float = 0.004) -> httpx.Response:
         "usage": {"prompt_tokens": 1800, "completion_tokens": 40, "cost": cost}})
 
 
-ITEMS = [EvalItem(id="a", question=Question.choice("Class?", CLASSES), expect="C25/30"),
+ITEMS = [EvalItem(id="a", question=Question.choice("Class?", CLASSES), expect="Gloss white"),
          EvalItem(id="b", question=Question.yesno("Is it?"), expect="yes")]
 
 
@@ -381,7 +432,7 @@ async def test_llm_client_sends_page_and_parses_answers() -> None:
     content = body["messages"][1]["content"]
     assert content[0] == {"type": "text", "text": "PAGE TEXT"}
     assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
-    assert "q1 [choice] Class?" in content[2]["text"] and "C) C25/30" in content[2]["text"]
+    assert "q1 [choice] Class?" in content[2]["text"] and "C) Gloss white" in content[2]["text"]
 
 
 async def test_llm_client_retries_rate_limits() -> None:
@@ -464,10 +515,10 @@ def test_cli_bench_runs_with_fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     import jevkit.cli as cli
 
     dataset = tmp_path / "mini.json"
-    dataset.write_text(json.dumps({"pdf": str(R_Y001_PDF), "questions": [
-        {"id": "class", "kind": "choice", "text": "Concrete class of the AP3 slab?",
-         "options": CLASSES, "expect": "C35/45 XC4 XF3", "page": 4},
-        {"id": "fabric", "kind": "yesno", "text": "Does AP3 have a filter fabric?",
+    dataset.write_text(json.dumps({"pdf": str(SYNTHETIC_PDF), "questions": [
+        {"id": "class", "kind": "choice", "text": "Which finish is used on sample K3?",
+         "options": CLASSES, "expect": "Brushed blue", "page": 4},
+        {"id": "marker", "kind": "yesno", "text": "Does sample K3 include a blue marker?",
          "expect": "yes", "page": 4}]}), encoding="utf-8")
 
     class CliJev(FakeJev):
@@ -523,7 +574,7 @@ def test_cli_bench_rejects_a_set_without_its_pdf(tmp_path: Path,
 async def test_html_report_is_self_contained_and_escapes_questions() -> None:
     from jevkit.bench_report import render_html
 
-    evil = EvalSet(name="evil", pdf=str(R_Y001_PDF), items=[
+    evil = EvalSet(name="evil", pdf=str(SYNTHETIC_PDF), items=[
         EvalItem(id="x", question=Question.yesno("Is <script>alert(1)</script> here?"),
                  expect="no", page=2)])
 
@@ -604,9 +655,56 @@ async def test_resume_drops_answers_when_the_key_changed() -> None:
     changed.items[1] = changed.items[1].model_copy(update={"expect": "no"})
     jev = FakeJev(answer=jev_answer)
     second = await run_bench([changed], client=jev, judge=False, previous=first)
-    fabric = next(r for r in second.rows if r.id == "mini/p4/fabric")
-    assert not fabric.answers[JEV].correct  # re-asked and scored against the new key
+    marker = next(r for r in second.rows if r.id == "mini/p4/marker")
+    assert not marker.answers[JEV].correct  # re-asked and scored against the new key
     assert any(c.text for c in jev.calls)
+
+
+@needs_pdf
+@pytest.mark.parametrize("change", ["question", "options", "page", "append", "text_only",
+                                    "document", "model"])
+async def test_resume_checks_material_prompt_and_model_fingerprint(
+        change: str, tmp_path: Path) -> None:
+    source = tmp_path / "sample.pdf"
+    source.write_bytes(SYNTHETIC_PDF.read_bytes())
+    evalset = make_set().model_copy(update={"pdf": str(source)})
+    first = await run_bench([evalset], client=FakeJev(answer=jev_answer), judge=False)
+    original = evalset.items[0]
+    changed = original.model_copy(deep=True)
+    settings = Settings()
+    if change == "question":
+        changed.question = Question.choice("Which finish is used on the other sample?", CLASSES)
+    elif change == "options":
+        changed.question = Question.choice(original.question.text, list(reversed(CLASSES)))
+    elif change == "page":
+        changed.page = 3
+    elif change == "append":
+        changed.append = "Synthetic revision note: check the latest sample."
+    elif change == "text_only":
+        changed.text_only = True
+    elif change == "document":
+        source.write_bytes(source.read_bytes() + b"\n% synthetic revision\n")
+    else:
+        settings = Settings(model="typesafe/synthetic-other-version")
+    evalset.items[0] = changed
+    jev = FakeJev(settings, answer=lambda text, q: (
+        yes(0.98) if q.kind is QuestionKind.YESNO else choose(q, q.options[0], 0.98)))
+    second = await run_bench([evalset], client=jev, judge=False, previous=first)
+    before = next(r for r in first.rows if r.id == "mini/p4/class")
+    after = next(r for r in second.rows if r.id == before.id)
+    assert before.input_fingerprint != after.input_fingerprint
+    assert jev.calls
+    assert any(c.question.text == changed.question.text for c in jev.calls)
+
+
+@needs_pdf
+async def test_resume_reasks_legacy_rows_without_input_fingerprints() -> None:
+    first = await run_bench([make_set()], client=FakeJev(answer=jev_answer), judge=False)
+    for row in first.rows:
+        row.input_fingerprint = None
+    jev = FakeJev(answer=jev_answer)
+    await run_bench([make_set()], client=jev, judge=False, previous=first)
+    assert jev.total_usage.requests == 2
 
 
 def test_key_file_with_two_keys_uses_the_last(tmp_path: Path) -> None:
@@ -633,9 +731,10 @@ class PerModelLLM(FakeLLM):
 
 
 def many_pages(n: int = 8) -> EvalSet:
-    items = [EvalItem(id=f"p{page}/q", question=Question.yesno("Does AP3 have a filter fabric?"),
+    items = [EvalItem(id=f"p{page}/q", question=Question.yesno(
+        "Does sample K3 include a blue marker?"),
                       expect="yes", page=page) for page in range(1, n + 1)]
-    return EvalSet(name="many", pdf=str(R_Y001_PDF), items=items)
+    return EvalSet(name="many", pdf=str(SYNTHETIC_PDF), items=items)
 
 
 @pytest.mark.parametrize("concurrency", [1, 4])
@@ -652,13 +751,15 @@ async def test_cap_never_hangs_with_unequal_estimates(concurrency: int) -> None:
 
 
 @needs_pdf
-async def test_jev_finishes_even_when_an_llm_costs_more_than_estimated() -> None:
+async def test_jev_stops_when_an_llm_has_exhausted_the_cap() -> None:
     llm = FakeLLM(GOOD_LLM, cost=0.06, estimate=0.02)  # three times the estimate
     report = await run_bench([many_pages()], llms=["m/a", "m/b"],
                              client=FakeJev(answer=jev_answer, cost=0.0001), llm_client=llm,
-                             max_cost=0.30, concurrency=4)
-    assert all(r.answers[JEV].error is None for r in report.rows)
-    assert all(any(c.source == "key" for c in r.judged) for r in report.rows)
+                             max_cost=0.10, concurrency=1)
+    # Actual cost can exceed an estimate, but it never permits another paid request.
+    assert any(r.answers[JEV].error for r in report.rows)
+    assert report.usage["m/a"].requests == report.usage["m/b"].requests == 1
+    assert report.usage[JEV].requests == 1
 
 
 @needs_pdf
@@ -687,8 +788,8 @@ def test_quote_only_yesno_answer_does_not_crash() -> None:
 
 
 @pytest.mark.parametrize("raw, label", [
-    ("**B**", "C35/45 XC4 XF3"), ("Answer: B", "C35/45 XC4 XF3"),
-    ("Option C25/30", "C25/30"), ("`C25/30`", "C25/30"),
+    ("**B**", "Brushed blue"), ("Answer: B", "Brushed blue"),
+    ("Option Gloss white", "Gloss white"), ("`Gloss white`", "Gloss white"),
 ])
 def test_choice_answers_with_markdown_and_prefixes(raw: str, label: str) -> None:
     assert read_llm_answer(item(QuestionKind.CHOICE, label), raw)[0] == label

@@ -1,5 +1,7 @@
 # HTTP API
 
+All example names, document IDs, specifications, answers and usage values below are synthetic.
+
 `jevkit serve` starts the web app on `http://127.0.0.1:8765/`. The UI is one client of this
 JSON API; other tools can call it directly. Interactive docs: `http://127.0.0.1:8765/api/docs`.
 
@@ -73,7 +75,7 @@ what kind of source it was, and `hint` is the key's last four characters.
 Load material once, then ask many questions about it. Collections live in memory (the 8 most
 recent are kept).
 
-`POST /api/collections/path` with `{"path": "/Users/me/drawings"}` loads a folder (recursively)
+`POST /api/collections/path` with `{"path": "/path/to/documents"}` loads a folder (recursively)
 or a single file. Only available when path loading is on (see Security); otherwise it answers
 with an error and only uploads work.
 
@@ -83,9 +85,9 @@ with an error and only uploads work.
 Both return the collection summary:
 
 ```json
-{"id": "6f1c2a9b3d4e", "name": "drawings", "source": "/Users/me/drawings",
+{"id": "6f1c2a9b3d4e", "name": "drawings", "source": "/path/to/documents",
  "document_count": 2, "page_count": 17, "warnings": [],
- "documents": [{"id": "a1b2c3d4e5f6", "name": "R_Y001.pdf", "kind": "pdf", "size": 958956,
+ "documents": [{"id": "a1b2c3d4e5f6", "name": "SYNTHETIC_MANUAL.pdf", "kind": "pdf", "size": 958956,
                 "pages": [{"id": "a1b2c3d4e5f6-1", "number": 1, "has_text": true,
                            "can_render": true, "chars": 1204}]}]}
 ```
@@ -106,8 +108,8 @@ too many files give 400 (`bad_request`); the other limits give 422 (`document`).
 
 ```json
 {"collection_id": "6f1c2a9b3d4e",
- "question": {"kind": "choice", "text": "Which concrete class is used in the AP3 slab?",
-              "options": ["C30/37 XC2", "C35/45 XC4 XF3"], "allow_not_stated": true},
+ "question": {"kind": "choice", "text": "Which concrete class is used in the K3 slab?",
+              "options": ["Grade-A", "Grade-B"], "allow_not_stated": true},
  "mode": "auto", "scope": "auto"}
 ```
 
@@ -120,13 +122,13 @@ Response (abridged):
 
 ```json
 {"collection_id": "6f1c2a9b3d4e",
- "answer": {"kind": "choice", "label": "C35/45 XC4 XF3", "certainty": 1.0, "sure": true,
-            "choice": "C35/45 XC4 XF3",
-            "probabilities": {"C35/45 XC4 XF3": 1.0, "C30/37 XC2": 0.0,
+ "answer": {"kind": "choice", "label": "Grade-B", "certainty": 1.0, "sure": true,
+            "choice": "Grade-B",
+            "probabilities": {"Grade-B": 1.0, "Grade-A": 0.0,
                               "Not stated in the material": 0.0},
             "not_stated": false},
  "needs_review": false, "scope": "page", "read_as": "text+image",
- "evidence": [{"page_id": "a1b2c3d4e5f6-4", "doc_name": "R_Y001.pdf", "page_number": 4,
+ "evidence": [{"page_id": "a1b2c3d4e5f6-4", "doc_name": "SYNTHETIC_MANUAL.pdf", "page_number": 4,
                "page_count": 15, "relevance": 0.09, "keyword_score": 7.1,
                "identifier_match": 1.0}],
  "candidates": [...], "attempts": [...],
@@ -152,8 +154,8 @@ curl sends no `Origin` header, so the cross-site check does not get in its way.
 
 ```bash
 curl -s localhost:8765/api/collections/path -H 'content-type: application/json' \
-     -d '{"path": "/Users/me/drawings"}' | jq .id
+     -d '{"path": "/path/to/documents"}' | jq .id
 curl -s localhost:8765/api/ask -H 'content-type: application/json' -d '{
   "collection_id": "<id>",
-  "question": {"kind": "yesno", "text": "Is the VS1 wall load-bearing?"}}' | jq .answer
+  "question": {"kind": "yesno", "text": "Is the F1 wall load-bearing?"}}' | jq .answer
 ```

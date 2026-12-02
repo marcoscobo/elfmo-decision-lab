@@ -8,7 +8,7 @@ Quick start::
     async def main():
         docs = Collection.from_path("~/Downloads/drawings")
         async with JevClient() as jev:
-            result = await Engine(jev).ask(docs, Question.yesno("Is the VS1 wall load-bearing?"))
+            result = await Engine(jev).ask(docs, Question.yesno("Is the F1 wall load-bearing?"))
         print(result.answer.label, result.answer.certainty, result.needs_review)
 
     asyncio.run(main())

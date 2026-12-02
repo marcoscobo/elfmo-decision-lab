@@ -1,10 +1,4 @@
-"""The documentation matches the code, the shipped data and the measured reports.
-
-README.md, PRODUCT.md and docs/*.md quote numbers from ``reports/``, list every
-environment variable and HTTP error code, and contain commands and Python snippets.
-These tests keep them honest: the snippets run against a fake Jev (respx, no
-network, no cost), and the question sets work on any checkout.
-"""
+"""Check public synthetic examples, documented configuration and API contracts offline."""
 
 from __future__ import annotations
 
@@ -21,13 +15,11 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from conftest import needs_data
 
 from jevkit import cli
 from jevkit.config import DEFAULT_DECISIONS_URL, KEY_FILE_NAMES
 from jevkit.engine import _WHOLE_QUESTION
 from jevkit.errors import JevkitError
-from jevkit.evals import load_eval_set
 
 PROJECT = Path(__file__).resolve().parent.parent
 README = PROJECT / "README.md"
@@ -38,7 +30,7 @@ ARCHITECTURE = DOCS / "architecture.md"
 INTEGRATIONS = DOCS / "integrations.md"
 DATASETS = PROJECT / "datasets"
 REPORTS = PROJECT / "reports"
-SHIPPED_PDF = PROJECT / "tests" / "fixtures" / "r_y001.pdf"
+SHIPPED_PDF = PROJECT / "tests" / "fixtures" / "synthetic_manual.pdf"
 SET_NAMES = ("basic", "hard", "independent")
 DOC_FILES = (README, PRODUCT, HTTP_API, ARCHITECTURE, INTEGRATIONS)
 
@@ -56,94 +48,25 @@ def _code_blocks(path: Path, language: str) -> list[str]:
     return re.findall(rf"```{language}\n(.*?)```", _read(path), flags=re.S)
 
 
-# -- question sets ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("name", SET_NAMES)
-@needs_data
-def test_question_sets_name_the_shipped_pdf(name: str) -> None:
-    path = DATASETS / f"r_y001_{name}.json"
-    raw = json.loads(_read(path))["pdf"]
-    assert not Path(raw).is_absolute(), "a set must not name a path on one machine"
-    evalset = load_eval_set(path)
-    assert evalset.pdf is not None
-    assert Path(evalset.pdf).resolve() == SHIPPED_PDF.resolve()
-    assert SHIPPED_PDF.is_file()
+# -- public examples ------------------------------------------------------------
 
 
-@needs_data
-def test_question_sets_load_from_another_working_folder(tmp_path: Path,
-                                                        monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.chdir(tmp_path)
-    evalset = load_eval_set(DATASETS / "r_y001_independent.json")
-    assert evalset.pdf is not None and Path(evalset.pdf).is_file()
+def test_examples_are_explicitly_synthetic() -> None:
+    cases = json.loads(_read(PROJECT / "tests" / "data" / "judge_cases.json"))
+    assert "synthetic" in cases["about"].lower()
+    assert len(cases["cases"]) == 24
+    assert len({c["id"] for c in cases["cases"]}) == 24
+    assert "synthetic" in _read(README).lower()
+    assert not (DOCS / "screenshot.png").exists()
 
 
 def test_docs_name_no_machine_specific_paths() -> None:
-    for path in (*DOC_FILES, *DATASETS.glob("*.json")):
-        text = _read(path)
-        assert "/Users/igor" not in text, path
-        assert "~/Downloads/R_Y001" not in text, path
-
-
-# -- numbers ---------------------------------------------------------------------------------
-
-@needs_data
-def test_question_count_matches_the_sets_and_reports() -> None:
-    counts = [len(load_eval_set(DATASETS / f"r_y001_{n}.json").items) for n in SET_NAMES]
-    for name, count in zip(SET_NAMES, counts, strict=True):
-        assert _report(f"oracle_r_y001_{name}")["metrics"]["questions"] == count
-    total = sum(counts)
-    assert f"{total} hand-checked questions" in _read(README)
-    assert f"{total} verified questions" in _read(PRODUCT)
-    assert f"{total} questions in `datasets/`" in _read(ARCHITECTURE)
-    breakdown = f"{counts[0]} basic, {counts[1]} hard, {counts[2]} independent"
-    for path in (README, PRODUCT, ARCHITECTURE):
-        assert breakdown in " ".join(_read(path).split()), path
-
-
-@needs_data
-def test_accuracy_figures_match_the_reports() -> None:
-    oracle = ", ".join(
-        f"{m['correct']}/{m['questions']}"
-        for m in (_report(f"oracle_r_y001_{n}")["metrics"] for n in SET_NAMES))
-    system = _report("system_independent")["metrics"]
-    hits = round(system["page_hit_rate"] * system["questions"])
-    readme = _read(README)
-    assert oracle in readme
-    assert (f"{system['correct']}/{system['questions']} correct, right page "
-            f"{hits}/{system['questions']}") in readme
-    architecture = " ".join(_read(ARCHITECTURE).split()).replace(" and ", ", ")
-    assert oracle in architecture
-    for name in (*(f"oracle_r_y001_{n}" for n in SET_NAMES), "system_independent"):
-        assert _report(name)["metrics"]["wrong_but_sure"] == 0
-
-
-@needs_data
-def test_cost_figures_match_the_reports() -> None:
-    system = _report("system_independent")["metrics"]
-    per_question = system["cost_usd"] / system["questions"]
-    assert f"${per_question:.4f}" == "$0.0006"
-    for path in (README, PRODUCT, ARCHITECTURE):
-        text = _read(path)
-        assert "$0.0006" in text, path
-        assert "$0.0005" not in text, path
-        assert "$0.00003 per" not in text, path
-    # Per request: about $0.00004 (system run, mostly text) up to about $0.0001 (oracle runs).
-    per_request = [system["cost_usd"] / system["requests"]] + [
-        m["cost_usd"] / m["requests"]
-        for m in (_report(f"oracle_r_y001_{n}")["metrics"] for n in SET_NAMES)]
-    assert min(per_request) >= 0.00003 and max(per_request) <= 0.00012
-    for path in (README, PRODUCT, ARCHITECTURE):
-        assert "$0.00004–0.0001" in _read(path), path
-
-
-def test_judge_benchmark_size_matches_the_docs() -> None:
-    cases = json.loads(_read(PROJECT / "tests" / "data" / "judge_cases.json"))["cases"]
-    assert f"{len(cases)}/{len(cases)}" in _read(README)
-    assert f"{len(cases)}/{len(cases)}" in _read(INTEGRATIONS)
+    for path in DOC_FILES:
+        assert "/Users/" not in _read(path), path
 
 
 # -- configuration ---------------------------------------------------------------------------
+
 
 def _env_vars_read_by_jevkit() -> set[str]:
     names: set[str] = set()
@@ -172,12 +95,18 @@ def test_documented_defaults_match_settings() -> None:
     defaults = Settings()
     readme = _read(README)
     rows = dict(re.findall(r"^\| `(JEVKIT_[A-Z_]+)` \| `([^`]+)` \|", readme, flags=re.M))
-    fields = {"JEVKIT_MODEL": "model", "JEVKIT_DECISIONS_URL": "decisions_url",
-              "JEVKIT_TIMEOUT": "timeout_s", "JEVKIT_MAX_RETRIES": "max_retries",
-              "JEVKIT_SURE_THRESHOLD": "sure_threshold", "JEVKIT_CONCURRENCY": "concurrency",
-              "JEVKIT_IMAGE_DPI": "image_dpi", "JEVKIT_TEXT_ENGINE": "text_engine",
-              "JEVKIT_MAX_CANDIDATES": "max_candidates",
-              "JEVKIT_MAX_IMAGE_CANDIDATES": "max_image_candidates"}
+    fields = {
+        "JEVKIT_MODEL": "model",
+        "JEVKIT_DECISIONS_URL": "decisions_url",
+        "JEVKIT_TIMEOUT": "timeout_s",
+        "JEVKIT_MAX_RETRIES": "max_retries",
+        "JEVKIT_SURE_THRESHOLD": "sure_threshold",
+        "JEVKIT_CONCURRENCY": "concurrency",
+        "JEVKIT_IMAGE_DPI": "image_dpi",
+        "JEVKIT_TEXT_ENGINE": "text_engine",
+        "JEVKIT_MAX_CANDIDATES": "max_candidates",
+        "JEVKIT_MAX_IMAGE_CANDIDATES": "max_image_candidates",
+    }
     for var, field in fields.items():
         if not hasattr(defaults, field):
             continue
@@ -191,6 +120,7 @@ def test_documented_defaults_match_settings() -> None:
 
 
 # -- HTTP API --------------------------------------------------------------------------------
+
 
 def _documented_error_codes() -> set[tuple[str, int]]:
     """``(code, status)`` rows of the error table in docs/http-api.md."""
@@ -212,18 +142,26 @@ def _assert_documented(pairs: set[tuple[str, int]]) -> None:
 def test_error_classes_are_documented() -> None:
     from jevkit import errors
 
-    _assert_documented({(cls.code, cls.http_status) for cls in _subclasses(JevkitError)
-                        if cls.__module__ == errors.__name__})
+    _assert_documented(
+        {
+            (cls.code, cls.http_status)
+            for cls in _subclasses(JevkitError)
+            if cls.__module__ == errors.__name__
+        }
+    )
 
 
 def test_server_error_codes_are_documented() -> None:
     from jevkit.server import app as server_app
 
     source = _read(Path(server_app.__file__))
-    used = {(code, int(status)) for status, code in
-            re.findall(r"_error\(\s*(\d{3})\s*,\s*[\"']([a-z_]+)[\"']", source)}
-    used |= {(code, status) for status, code in
-             getattr(server_app, "_HTTP_ERROR_CODES", {}).items()}
+    used = {
+        (code, int(status))
+        for status, code in re.findall(r"_error\(\s*(\d{3})\s*,\s*[\"']([a-z_]+)[\"']", source)
+    }
+    used |= {
+        (code, status) for status, code in getattr(server_app, "_HTTP_ERROR_CODES", {}).items()
+    }
     _assert_documented(used)
 
 
@@ -251,12 +189,19 @@ def test_http_errors_use_the_documented_envelope_and_codes() -> None:
             client.get("/api/collections/nope"),
             client.post("/api/ask", json={"question": "not an object"}),
             client.post("/api/judge", json={"question": "q", "answer": "a"}),
-            client.post("/api/collections/path", json={"path": "."},
-                        headers={"Origin": "https://evil.example"}),
+            client.post(
+                "/api/collections/path",
+                json={"path": "."},
+                headers={"Origin": "https://evil.example"},
+            ),
         ):
             seen.add(_envelope(response))
-    assert {("not_found", 404), ("method_not_allowed", 405), ("forbidden", 403),
-            ("bad_request", 400)} <= seen
+    assert {
+        ("not_found", 404),
+        ("method_not_allowed", 405),
+        ("forbidden", 403),
+        ("bad_request", 400),
+    } <= seen
     _assert_documented(seen)
 
 
@@ -283,6 +228,7 @@ def test_security_notes_describe_the_server_defaults() -> None:
 
 # -- snippets --------------------------------------------------------------------------------
 
+
 class _Jev:
     """Answers every decisions request with a plausible, confident answer."""
 
@@ -300,21 +246,34 @@ class _Jev:
                 whole = question.get("instructions") == _WHOLE_QUESTION.text
                 answers[name] = {"noul": 0.03 if whole else 0.97}
             elif kind in ("choice", "score"):
-                keys = (list(question["criteria"]) if kind == "choice"
-                        else [str(i) for i in range(len(question["criteria"]))])
+                keys = (
+                    list(question["criteria"])
+                    if kind == "choice"
+                    else [str(i) for i in range(len(question["criteria"]))]
+                )
                 rest = 0.05 / max(1, len(keys) - 1)
-                answers[name] = {"confidence": 0.95, "probabilities": {
-                    k: 0.95 if i == 0 else rest for i, k in enumerate(keys)}}
+                answers[name] = {
+                    "confidence": 0.95,
+                    "probabilities": {k: 0.95 if i == 0 else rest for i, k in enumerate(keys)},
+                }
                 if kind == "choice":
                     answers[name]["choice"] = keys[0]
                 else:
                     answers[name]["score"] = 0.0
             else:
-                answers[name] = {"box": {"left": 0.1, "top": 0.2, "right": 0.3, "bottom": 0.4},
-                                 "confidence": 0.95}
-        return httpx.Response(200, json={
-            "id": "gen-test", "model": body["model"], "answers": answers,
-            "usage": {"input_tokens": 120, "output_tokens": 1, "cost": 0.00004}})
+                answers[name] = {
+                    "box": {"left": 0.1, "top": 0.2, "right": 0.3, "bottom": 0.4},
+                    "confidence": 0.95,
+                }
+        return httpx.Response(
+            200,
+            json={
+                "id": "gen-test",
+                "model": body["model"],
+                "answers": answers,
+                "usage": {"input_tokens": 120, "output_tokens": 1, "cost": 0.00004},
+            },
+        )
 
 
 @pytest.fixture
@@ -333,27 +292,26 @@ def test_python_snippets_compile(path: Path) -> None:
         compile(block, str(path), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
 
 
-@needs_data
 def test_readme_python_snippets_run(fake_jev: _Jev, capsys: pytest.CaptureFixture[str]) -> None:
     blocks = _code_blocks(README, "python")
     assert len(blocks) == 2
     for block in blocks:
         exec(compile(block, str(README), "exec"), {"__name__": "__main__"})
     out = capsys.readouterr().out.splitlines()
-    assert out[0].split()[0] in ("C30/37", "C35/45")  # the answer label comes first
-    assert "r_y001.pdf" in out[1]
+    assert out[0].split()[0] in ("Blue", "Green")  # the answer label comes first
+    assert "sample.txt" in out[1]
     assert out[2].startswith(("pass", "fail", "unsure", "Verdict"))
-    assert fake_jev.requests > 2
+    assert fake_jev.requests == 2
 
 
-@needs_data
-def test_integrations_judge_snippet_runs(fake_jev: _Jev,
-                                         capsys: pytest.CaptureFixture[str]) -> None:
+def test_integrations_judge_snippet_runs(
+    fake_jev: _Jev, capsys: pytest.CaptureFixture[str]
+) -> None:
     block = next(b for b in _code_blocks(INTEGRATIONS, "python") if "judge.rubric" in b)
     code = compile(block, str(INTEGRATIONS), "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
     namespace: dict[str, Any] = {
-        "page_text": "VS4 partition wall. Fire resistance EI60.",
-        "agent_output": "VS4 is EI60 (drawing page 4).",
+        "page_text": "F4 equipment panel. Fire resistance Test40.",
+        "agent_output": "F4 is Test40 (drawing page 4).",
     }
     result = eval(code, namespace)  # top-level await: a coroutine to run
     if inspect.iscoroutine(result):
@@ -373,27 +331,16 @@ def _readme_cli_commands() -> list[list[str]]:
     return commands
 
 
-@needs_data
-def test_readme_cli_commands_run_without_docs_flag(fake_jev: _Jev,
-                                                   capsys: pytest.CaptureFixture[str]) -> None:
+def test_readme_cli_commands_are_parseable(
+    fake_jev: _Jev, capsys: pytest.CaptureFixture[str]
+) -> None:
     commands = _readme_cli_commands()
     assert {argv[0] for argv in commands} >= {"ask", "eval", "judge"}
+    # Paths in these examples are user-supplied; parsing verifies the CLI contract
+    # without publishing or requiring a private corpus.
+    parser = cli.build_parser()
     for argv in commands:
-        if argv[0] == "key":
-            continue  # asks OpenRouter about the real key; covered by test_cli
-        if argv[0] == "bench":
-            # asks LLMs through OpenRouter; tests/test_bench.py runs it with fakes. The
-            # README's question sets must exist (the shell expands the pattern).
-            sets = [a for a in argv[1:] if a.endswith(".json")]
-            assert sets and all(sorted(PROJECT.glob(a)) for a in sets), sets
-            continue
-        if argv[0] == "eval":
-            assert "--docs" not in argv
-            argv = [*argv, "--limit", "2", "--concurrency", "1", "--quiet"]
-        code = cli.main(argv)
-        captured = capsys.readouterr()
-        assert code == 0, (argv, captured.err)
-        assert "does not exist" not in captured.err
+        parser.parse_args(argv)
 
 
 def test_foreign_host_is_refused_when_path_loading_is_on() -> None:
@@ -407,7 +354,8 @@ def test_foreign_host_is_refused_when_path_loading_is_on() -> None:
     assert response.status_code in (400, 403)
     if response.headers["content-type"].startswith("text/plain"):
         assert f"plain-text {response.status_code} `{response.text}`" in " ".join(
-            _read(HTTP_API).split())
+            _read(HTTP_API).split()
+        )
     else:
         _assert_documented({_envelope(response)})
     with TestClient(app, base_url="http://localhost:8765") as client:

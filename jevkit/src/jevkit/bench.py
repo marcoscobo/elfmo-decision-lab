@@ -105,8 +105,8 @@ _CHAT_RETRY_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeou
 RATE_LIMIT_ATTEMPTS = 8
 #: Statuses after which the model may have run (and billed) although no answer came back.
 _MAYBE_BILLED_STATUSES = {408, 500, 504, 520, 522, 524}
-#: Drawing sets jevkit's retrieval and prompts were tuned on (named so in the report).
-TUNED_DOCS = frozenset({"r_y001.pdf"})
+#: Optional tuning-set names; no private document identifiers ship with the toolkit.
+TUNED_DOCS: frozenset[str] = frozenset()
 
 
 def safe_error(exc: BaseException) -> str:
@@ -160,6 +160,8 @@ class BenchRow(BaseModel):
     question: str
     options: list[str] = Field(default_factory=list)
     expect: str
+    #: Resume is safe only when the material, prompt and model settings still match.
+    input_fingerprint: str | None = None
     answers: dict[str, SystemAnswer] = Field(default_factory=dict)
     judged: list[JudgeCheck] = Field(default_factory=list)
 
@@ -263,7 +265,8 @@ def _system_metrics(rows: Sequence[BenchRow], name: str, usage: Usage | None) ->
     sure = [a for a in answers if a.sure]
     stated = [(a.confidence, a.correct) for a in answers if a.confidence is not None]
     seconds = [a.seconds for a in answers if a.seconds]
-    cost = sum(a.cost for _, a in pairs)
+    # Usage includes paid failures and earlier attempts made before a resumed run.
+    cost = usage.cost if usage is not None else sum(a.cost for _, a in pairs)
     return {
         "asked": len(pairs), "answered": n, "errors": len(pairs) - n,
         "correct": sum(a.correct for a in answers),
@@ -1022,9 +1025,11 @@ class _Group:
 
 @dataclass
 class _Budget:
-    """The spending cap. LLM requests reserve an estimate first and release it when done;
-    Jev's requests draw on an allowance kept free for them from the start, so an LLM that
-    costs more than its estimate cannot stop Jev from finishing."""
+    """Reserve estimates before sending requests; charge their actual cost afterwards.
+
+    Jev's remaining work is kept free when admitting LLM requests. Both kinds of
+    request still obey the remaining cap, including estimates already in flight.
+    """
 
     limit: float | None
     spent: float = 0.0
@@ -1033,8 +1038,7 @@ class _Budget:
     in_flight: int = 0
     #: Estimated cost of the Jev requests not made yet (kept free for them).
     jev_pending: float = 0.0
-    jev_allowance: float = 0.0
-    jev_spent: float = 0.0
+    jev_reserved: float = 0.0
     _waiters: list[asyncio.Future[None]] = field(default_factory=list)
 
     def reserve(self, amount: float, count: int = 1) -> bool:
@@ -1052,16 +1056,17 @@ class _Budget:
         self.spent += actual
         self._wake()
 
-    def charge_jev(self, actual: float) -> None:
+    def charge_jev(self, actual: float, reserved: float) -> None:
+        self.jev_reserved = max(0.0, self.jev_reserved - reserved)
         self.spent += actual
-        self.jev_spent += actual
         self._wake()
 
-    def jev_may_spend(self, estimate: float) -> bool:
-        if self.limit is None:
-            return True
-        return (self.jev_spent + estimate <= self.jev_allowance
-                or self.spent + estimate <= self.limit)
+    def reserve_jev(self, estimate: float) -> bool:
+        if self.limit is not None and (
+                self.spent + self.reserved + self.jev_reserved + estimate > self.limit):
+            return False
+        self.jev_reserved += estimate
+        return True
 
     def _wake(self) -> None:
         waiters, self._waiters = self._waiters, []
@@ -1158,6 +1163,29 @@ def _has_answer(row: BenchRow, system: str) -> bool:
     return answer is not None and answer.error is None
 
 
+def _input_fingerprint(item: EvalItem, document_fingerprint: str, settings: Settings,
+                       llm_client: Any | None, group_fingerprint: str) -> str:
+    """Hash the actual inputs; never put source text or credentials in metadata."""
+    payload = {
+        "version": 1,
+        "document": document_fingerprint,
+        "item": item.model_dump(mode="json"),
+        "page_questions": group_fingerprint,
+        "jev_model": settings.model,
+        "decisions_url": settings.decisions_url,
+        "image_dpi": settings.image_dpi,
+        "text_engine": settings.text_engine,
+        "sure_threshold": settings.sure_threshold,
+        "batch_size": settings.batch_size,
+        "llm_reasoning": getattr(llm_client, "reasoning", None),
+        "llm_max_tokens": getattr(llm_client, "max_tokens", None),
+        "answer_prompt": LLM_SYSTEM_PROMPT,
+        "judge_prompt": JUDGE_QUESTION,
+    }
+    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 async def run_bench(sets: Sequence[EvalSet], *, llms: Sequence[str] = (), client: Any,
                     llm_client: Any | None = None, llm_pages: int | None = None,
                     max_cost: float | None = None, judge: bool = True, seed: int = 0,
@@ -1210,12 +1238,24 @@ async def run_bench(sets: Sequence[EvalSet], *, llms: Sequence[str] = (), client
         for name, usage in previous.usage.items():
             run.usage[name] = usage
     groups = sample_order(_groups(sets, run.notes), seed)
+    group_fingerprints = {
+        (g.set_name, g.pdf, g.page_number, g.append, g.text_only): hashlib.sha256(
+            json.dumps([i.model_dump(mode="json") for i in g.items], sort_keys=True,
+                       ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+        for g in groups
+    }
     if llms:
         for group in groups[: llm_pages if llm_pages is not None else len(groups)]:
             group.llm = True
     collections: dict[str, Collection] = {}
     for pdf in dict.fromkeys(g.pdf for g in groups):
         collections[pdf] = await asyncio.to_thread(Collection.from_path, pdf, settings)
+    document_fingerprints = {
+        pdf: hashlib.sha256(json.dumps(
+            [(d.name, hashlib.sha256(d.data).hexdigest()) for d in collection.documents],
+            separators=(",", ":")).encode()).hexdigest()
+        for pdf, collection in collections.items()
+    }
     pages: dict[tuple[str, int], Page] = {
         (pdf, p.number): p for pdf, c in collections.items() for p in c.pages}
     batch = max(1, settings.batch_size)
@@ -1224,13 +1264,19 @@ async def run_bench(sets: Sequence[EvalSet], *, llms: Sequence[str] = (), client
             if isinstance(item.page, int) and evalset.pdf:
                 row_id = _row_id(evalset.name, item)
                 old = old_rows.get(row_id)
+                fingerprint = _input_fingerprint(
+                    item, document_fingerprints[evalset.pdf], settings, llm_client,
+                    group_fingerprints[(evalset.name, evalset.pdf, item.page,
+                                        item.append, item.text_only)])
+                reusable = old is not None and old.input_fingerprint == fingerprint
                 run.rows[row_id] = BenchRow(
                     id=row_id, set=evalset.name, doc=Path(evalset.pdf).name, page=item.page,
                     kind=item.question.kind.value, level=item.level,
                     question=item.question.text, options=option_labels(item.question),
                     expect=item.expect,
-                    answers=dict(old.answers) if old and old.expect == item.expect else {},
-                    judged=list(old.judged) if old and old.expect == item.expect else [])
+                    input_fingerprint=fingerprint,
+                    answers=dict(old.answers) if reusable and old is not None else {},
+                    judged=list(old.judged) if reusable and old is not None else [])
 
     def group_rows(group: _Group) -> list[BenchRow]:
         return [run.rows[_row_id(group.set_name, item)] for item in group.items]
@@ -1248,7 +1294,7 @@ async def run_bench(sets: Sequence[EvalSet], *, llms: Sequence[str] = (), client
         return answers + (math.ceil(checks / batch) if judge else 0)
 
     jev_estimate = sum(jev_requests(g) for g in groups) * JEV_REQUEST_ESTIMATE
-    budget = _Budget(limit=max_cost, jev_pending=jev_estimate, jev_allowance=jev_estimate)
+    budget = _Budget(limit=max_cost, jev_pending=jev_estimate)
     llm_stopped = False
     fatal: str | None = None  # the key was rejected or ran out: stop asking anything
     skipped_pages = 0
@@ -1267,20 +1313,20 @@ async def run_bench(sets: Sequence[EvalSet], *, llms: Sequence[str] = (), client
         estimate = math.ceil(len(questions) / batch) * JEV_REQUEST_ESTIMATE
         if fatal is not None:
             raise JevkitError(fatal)
-        if not budget.jev_may_spend(estimate):
+        if not budget.reserve_jev(estimate):
             raise JevkitError("The spending cap was reached.")
+        usage = Usage()
         try:
             answers, usage = await client.ask_many(state, questions)
         except JevkitError as exc:
             usage = getattr(exc, "usage", None) or Usage()
             run.usage[label] = run.usage[label] + usage
-            budget.charge_jev(usage.cost)
             check_fatal(exc, f"a Jev request ({label})")
             raise
         finally:
             budget.jev_pending = max(0.0, budget.jev_pending - estimate)
+            budget.charge_jev(usage.cost, estimate)
         run.usage[label] = run.usage[label] + usage
-        budget.charge_jev(usage.cost)
         return answers, usage
 
     async def page_task(group: _Group) -> None:
@@ -1422,8 +1468,10 @@ async def _jev_answers(group: _Group, rows: list[BenchRow], state: Any,
         answers, usage = await jev_call(
             state, {n: item.question for n, item in names.items()}, JEV)
     except Exception as exc:
+        usage = getattr(exc, "usage", None) or Usage()
         for row in rows:
-            row.answers[JEV] = SystemAnswer(error=safe_error(exc))
+            row.answers[JEV] = SystemAnswer(
+                error=safe_error(exc), cost=usage.cost / len(rows), seconds=usage.seconds)
         return
     share = usage.cost / len(names)
     for (name, item), row in zip(names.items(), rows, strict=True):
@@ -1449,7 +1497,8 @@ def _record_llm(model: str, result: Any, group: _Group, rows: list[BenchRow],
             usage = Usage(requests=1, cost=estimate)  # it may have run: count it
         run.usage[model] = run.usage[model] + usage
         for row in rows:
-            row.answers[model] = SystemAnswer(error=safe_error(result))
+            row.answers[model] = SystemAnswer(
+                error=safe_error(result), cost=usage.cost / len(rows), seconds=usage.seconds)
         return usage.cost
     reply: LLMPageReply = result
     run.usage[model] = run.usage[model] + reply.usage

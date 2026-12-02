@@ -9,6 +9,10 @@ out/
 coverage/
 __pycache__/
 *.pyc
+.venv/
+# Provider key files, including files discovered in nested toolkit directories.
+k.txt
+.openrouter_key
 *.pdf
 *.bdf
 *.f06

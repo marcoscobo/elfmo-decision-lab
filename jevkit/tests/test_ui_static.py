@@ -91,7 +91,7 @@ NOT_STATED_LABELS = [
     "Not stated", "not stated.", "Not  stated", "NOT STATED IN THE MATERIAL", "not_stated",
     "Not stated on the sheet", "Not stated (in the document)", "  not   mentioned  ", "Not given!",
     "Not specified", "Not stated on the drawing", "Not mentioned anywhere", "Not stated yet",
-    "Nöt stated", "Stated", "C30/37", "N/A", "Unknown", "not-mentioned", "Not stated 2",
+    "Nöt stated", "Stated", "Finish/Alpha", "N/A", "Unknown", "not-mentioned", "Not stated 2",
 ]
 
 

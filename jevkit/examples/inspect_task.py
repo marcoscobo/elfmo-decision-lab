@@ -2,7 +2,7 @@
 
 The "agent" here is Inspect's ``mockllm/model`` returning canned answers (no
 LLM cost); in a real eval, swap in your model or agent solver. Only the grading
-calls Jev (about $0.0001 for the three samples).
+calls Jev and incurs provider charges. All examples are fictional.
 
 Run with the Inspect CLI::
 
@@ -30,12 +30,18 @@ from jevkit.integrations.inspect_ai import jev_scorer
 
 #: Question -> (reference answer, what our pretend agent replies).
 CASES = {
-    "What stud spacing is specified for the steel stud frame of partition wall VS1?":
-        ("c/c 300", "The studs are spaced 300 mm apart, centre to centre."),
-    "What service life requirement is stated for the US1 steel-wool-steel panel wall?":
-        ("50 years", "The US1 wall must last 25 years."),
-    "Does the AP1b sheet require the radon content of the soil to be investigated?":
-        ("Yes", "Yes, the soil's radon content has to be investigated."),
+    "What support spacing is specified for the fictional Widget F1 frame?": (
+        "c/c 420",
+        "The studs are spaced 420 mm apart, centre to centre.",
+    ),
+    "What service life requirement is stated for the B1 test-composite equipment panel?": (
+        "18 years",
+        "The B1 wall must last 9 years.",
+    ),
+    "Does fictional instruction K1 require a pre-start sensor check?": (
+        "Yes",
+        "Yes, instruction K1 requires a pre-start sensor check.",
+    ),
 }
 
 
@@ -48,10 +54,11 @@ def canned_agent(messages: list[ChatMessage], *_: Any) -> ModelOutput:
 
 @task
 def jev_graded_answers() -> Task:
-    """Three questions about the R_Y001 drawings; one canned answer is wrong."""
+    """Three fictional product questions; one canned answer is wrong."""
     return Task(
-        dataset=[Sample(id=i + 1, input=q, target=ref)
-                 for i, (q, (ref, _)) in enumerate(CASES.items())],
+        dataset=[
+            Sample(id=i + 1, input=q, target=ref) for i, (q, (ref, _)) in enumerate(CASES.items())
+        ],
         solver=generate(),
         scorer=jev_scorer(),
         model=get_model("mockllm/model", custom_outputs=canned_agent),
@@ -67,8 +74,10 @@ def main() -> None:
     for sample in log.samples or []:
         score = next(iter((sample.scores or {}).values()))
         meta = score.metadata or {}
-        print(f"sample {sample.id}: {score.value}  certainty={meta.get('certainty')}  "
-              f"review={meta.get('needs_review')}  {score.explanation}")
+        print(
+            f"sample {sample.id}: {score.value}  certainty={meta.get('certainty')}  "
+            f"review={meta.get('needs_review')}  {score.explanation}"
+        )
     if log.results:
         for result in log.results.scores:
             metrics = {name: round(m.value, 3) for name, m in result.metrics.items()}

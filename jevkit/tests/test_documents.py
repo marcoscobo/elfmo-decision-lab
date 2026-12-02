@@ -39,13 +39,16 @@ def image_format(data: bytes) -> str | None:
 
 # -- PDF ------------------------------------------------------------------------
 
-def test_pdf_pages_and_metadata(r_y001_docs: list[Document], r_y001_path: Path) -> None:
-    assert len(r_y001_docs) == 1
-    doc = r_y001_docs[0]
+
+def test_pdf_pages_and_metadata(
+    synthetic_manual_docs: list[Document], synthetic_manual_path: Path
+) -> None:
+    assert len(synthetic_manual_docs) == 1
+    doc = synthetic_manual_docs[0]
     assert doc.kind == "pdf"
-    assert doc.name == "r_y001.pdf"
-    assert doc.path == r_y001_path
-    assert doc.size == r_y001_path.stat().st_size
+    assert doc.name == "synthetic_manual.pdf"
+    assert doc.path == synthetic_manual_path
+    assert doc.size == synthetic_manual_path.stat().st_size
     assert len(doc.pages) == 15
     assert [p.number for p in doc.pages] == list(range(1, 16))
     assert all(p.page_count == 15 and p.kind == "pdf" for p in doc.pages)
@@ -57,53 +60,60 @@ def test_pdf_pages_and_metadata(r_y001_docs: list[Document], r_y001_path: Path) 
     assert doc.warnings == []
 
 
-def test_pdf_page_14_text(r_y001_docs: list[Document]) -> None:
-    page = r_y001_docs[0].pages[13]
+def test_pdf_page_14_text(synthetic_manual_docs: list[Document]) -> None:
+    page = synthetic_manual_docs[0].pages[13]
     assert page.number == 14
-    assert "VS4" in page.text
+    assert "F4" in page.text
     assert "Requirement ? dB" in page.text
-    assert page.header == "Document: r_y001.pdf, page 14 of 15"
+    assert page.header == "Document: synthetic_manual.pdf, page 14 of 15"
     assert page.text_with_header().startswith(page.header + "\n\n")
 
 
-@pytest.mark.parametrize("engine", [
-    pytest.param("poppler", marks=pytest.mark.skipif(not HAS_POPPLER,
-                                                     reason="pdftotext not installed")),
-    "pdfium",
-])
-def test_both_text_engines_read_the_drawings(engine: str, r_y001_path: Path) -> None:
-    doc = load_bytes("r.pdf", r_y001_path.read_bytes(), Settings(text_engine=engine))
+@pytest.mark.parametrize(
+    "engine",
+    [
+        pytest.param(
+            "poppler", marks=pytest.mark.skipif(not HAS_POPPLER, reason="pdftotext not installed")
+        ),
+        "pdfium",
+    ],
+)
+def test_both_text_engines_read_the_drawings(engine: str, synthetic_manual_path: Path) -> None:
+    doc = load_bytes("r.pdf", synthetic_manual_path.read_bytes(), Settings(text_engine=engine))
     assert len(doc.pages) == 15
     assert doc.warnings == []
     page_11 = doc.pages[10].text
-    assert "Steel-stud" in page_11 or "Steel" in page_11
+    assert "Test-frame" in page_11 or "Steel" in page_11
     page_14 = doc.pages[13].text
-    assert "VS4" in page_14
+    assert "F4" in page_14
     assert "Requirement ? dB" in page_14
-    assert "SOUND INSULATION" in page_14
+    assert "NOISE RATING" in page_14
 
 
-def test_pdfium_text_keeps_the_layout_in_rows(r_y001_docs: list[Document]) -> None:
-    lines = r_y001_docs[0].pages[13].text.splitlines()
-    row = next(line for line in lines if "SOUND INSULATION" in line)
+def test_pdfium_text_keeps_the_layout_in_rows(synthetic_manual_docs: list[Document]) -> None:
+    lines = synthetic_manual_docs[0].pages[13].text.splitlines()
+    row = next(line for line in lines if "NOISE RATING" in line)
     assert "Requirement ? dB" in row  # label and value stay on one line
 
 
 def test_poppler_requested_but_missing_falls_back_with_a_warning(
-        monkeypatch: pytest.MonkeyPatch, r_y001_path: Path) -> None:
+    monkeypatch: pytest.MonkeyPatch, synthetic_manual_path: Path
+) -> None:
     monkeypatch.setattr(documents_module, "_poppler_available", lambda: False)
-    doc = load_bytes("r.pdf", r_y001_path.read_bytes(), Settings(text_engine="poppler"))
+    doc = load_bytes("r.pdf", synthetic_manual_path.read_bytes(), Settings(text_engine="poppler"))
     assert any("pdfium" in w for w in doc.warnings)
-    assert "VS4" in doc.pages[13].text
-    doc = load_bytes("r.pdf", r_y001_path.read_bytes(), Settings(text_engine="auto"))
+    assert "F4" in doc.pages[13].text
+    doc = load_bytes("r.pdf", synthetic_manual_path.read_bytes(), Settings(text_engine="auto"))
     assert doc.warnings == []
 
 
-def test_poppler_failure_falls_back(monkeypatch: pytest.MonkeyPatch, r_y001_path: Path) -> None:
+def test_poppler_failure_falls_back(
+    monkeypatch: pytest.MonkeyPatch, synthetic_manual_path: Path
+) -> None:
     monkeypatch.setattr(documents_module, "_poppler_available", lambda: True)
     monkeypatch.setattr(documents_module, "_pdf_text_poppler", lambda data, count: None)
-    doc = load_bytes("r.pdf", r_y001_path.read_bytes(), Settings(text_engine="auto"))
-    assert "VS4" in doc.pages[13].text
+    doc = load_bytes("r.pdf", synthetic_manual_path.read_bytes(), Settings(text_engine="auto"))
+    assert "F4" in doc.pages[13].text
 
 
 @pytest.mark.skipif(not HAS_POPPLER, reason="pdftotext not installed")
@@ -127,8 +137,8 @@ def test_poppler_errors_return_none(monkeypatch: pytest.MonkeyPatch) -> None:
     assert documents_module._pdf_text_poppler(b"%PDF", 3) is None
 
 
-def test_render_pdf_page(r_y001_docs: list[Document]) -> None:
-    doc = r_y001_docs[0]
+def test_render_pdf_page(synthetic_manual_docs: list[Document]) -> None:
+    doc = synthetic_manual_docs[0]
     data = render_page(doc, doc.pages[13])
     assert data.startswith(b"\x89PNG")
     width, height = image_size(data)
@@ -136,22 +146,22 @@ def test_render_pdf_page(r_y001_docs: list[Document]) -> None:
     assert (width, height) == pytest.approx((827, 1170), abs=2)  # A4 at 100 dpi
 
 
-def test_render_is_capped_at_jev_limit(r_y001_docs: list[Document]) -> None:
-    doc = r_y001_docs[0]
+def test_render_is_capped_at_jev_limit(synthetic_manual_docs: list[Document]) -> None:
+    doc = synthetic_manual_docs[0]
     data = render_page(doc, doc.pages[0], dpi=300, max_side=5000)
     assert max(image_size(data)) == JEV_MAX_IMAGE_SIDE
     small = render_page(doc, doc.pages[0], dpi=100, max_side=400)
     assert max(image_size(small)) == 400
 
 
-def test_render_jpeg(r_y001_docs: list[Document]) -> None:
-    doc = r_y001_docs[0]
+def test_render_jpeg(synthetic_manual_docs: list[Document]) -> None:
+    doc = synthetic_manual_docs[0]
     data = render_page(doc, doc.pages[0], fmt="jpeg", dpi=50)
     assert image_format(data) == "JPEG"
 
 
-def test_document_ids_depend_on_name_and_content(r_y001_path: Path) -> None:
-    data = r_y001_path.read_bytes()
+def test_document_ids_depend_on_name_and_content(synthetic_manual_path: Path) -> None:
+    data = synthetic_manual_path.read_bytes()
     settings = Settings(text_engine="pdfium")
     a = load_bytes("a.pdf", data, settings)
     assert load_bytes("a.pdf", data, settings).id == a.id
@@ -186,16 +196,18 @@ def pdf_bytes(objects: list[bytes]) -> bytes:
     xref = out.tell()
     out.write(b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1))
     out.write(b"".join(b"%010d 00000 n \n" % offset for offset in offsets))
-    out.write(b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n"
-              % (len(objects) + 1, xref))
+    out.write(
+        b"trailer<</Size %d/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    )
     return out.getvalue()
 
 
 CATALOG = b"<</Type/Catalog/Pages 2 0 R>>"
 PAGE = b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>"
 MALFORMED_PDFS = {
-    "kid is not a page": pdf_bytes([CATALOG, b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>",
-                                    PAGE, b"(not a page)"]),
+    "kid is not a page": pdf_bytes(
+        [CATALOG, b"<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2>>", PAGE, b"(not a page)"]
+    ),
     "count too high": pdf_bytes([CATALOG, b"<</Type/Pages/Kids[3 0 R]/Count 3>>", PAGE]),
     "missing kid": pdf_bytes([CATALOG, b"<</Type/Pages/Kids[3 0 R 9 0 R]/Count 2>>", PAGE]),
 }
@@ -221,14 +233,20 @@ def test_malformed_pdf_page_is_a_document_error(case: str, engine: str) -> None:
 
 
 def test_malformed_pdf_is_a_warning_next_to_good_files() -> None:
-    docs = load_many([("bad.pdf", MALFORMED_PDFS["kid is not a page"], None),
-                      ("notes.txt", b"hello " * 20, None)], Settings(text_engine="pdfium"))
+    docs = load_many(
+        [
+            ("bad.pdf", MALFORMED_PDFS["kid is not a page"], None),
+            ("notes.txt", b"hello " * 20, None),
+        ],
+        Settings(text_engine="pdfium"),
+    )
     assert [d.name for d in docs] == ["notes.txt"]
     assert any("bad.pdf" in w for w in docs[0].warnings)
 
 
 def test_huge_pdf_page_is_rendered_straight_at_the_size_cap(
-        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import pypdfium2 as pdfium
 
     doc = load_bytes("big.pdf", blank_pdf(14400, 7200), Settings(text_engine="pdfium"))
@@ -246,8 +264,8 @@ def test_huge_pdf_page_is_rendered_straight_at_the_size_cap(
     assert scales == pytest.approx([JEV_MAX_IMAGE_SIDE / 14400, 420 / 14400])
 
 
-def test_small_pdf_page_keeps_its_dpi(r_y001_docs: list[Document]) -> None:
-    doc = r_y001_docs[0]
+def test_small_pdf_page_keeps_its_dpi(synthetic_manual_docs: list[Document]) -> None:
+    doc = synthetic_manual_docs[0]
     assert image_size(render_page(doc, doc.pages[0], dpi=36)) == pytest.approx((298, 421), abs=2)
 
 
@@ -267,8 +285,7 @@ def test_pdf_render_errors_are_document_errors(monkeypatch: pytest.MonkeyPatch) 
         render_page(broken, broken.pages[0])
 
 
-def test_pdf_page_count_is_checked_before_text_extraction(
-        monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pdf_page_count_is_checked_before_text_extraction(monkeypatch: pytest.MonkeyPatch) -> None:
     def must_not_run(*args: object) -> object:
         raise AssertionError("text extracted although the file has too many pages")
 
@@ -281,15 +298,25 @@ def test_pdf_page_count_is_checked_before_text_extraction(
         load_many([("many.pdf", data, None)], Settings(), Limits(max_pages=5))
     # the budget is what is left after the files before
     with pytest.raises(DocumentError, match="More than 6 pages in total"):
-        load_many([("a.txt", b"x", None), ("many.pdf", data, None)], Settings(),
-                  Limits(max_pages=6))
+        load_many(
+            [("a.txt", b"x", None), ("many.pdf", data, None)], Settings(), Limits(max_pages=6)
+        )
 
 
 # -- images ---------------------------------------------------------------------
 
-@pytest.mark.parametrize(("name", "fmt"), [("photo.png", "PNG"), ("photo.jpg", "JPEG"),
-                                           ("photo.JPEG", "JPEG"), ("photo.webp", "WEBP"),
-                                           ("photo.bmp", "BMP"), ("photo.gif", "GIF")])
+
+@pytest.mark.parametrize(
+    ("name", "fmt"),
+    [
+        ("photo.png", "PNG"),
+        ("photo.jpg", "JPEG"),
+        ("photo.JPEG", "JPEG"),
+        ("photo.webp", "WEBP"),
+        ("photo.bmp", "BMP"),
+        ("photo.gif", "GIF"),
+    ],
+)
 def test_image_files_are_one_page_without_text(name: str, fmt: str) -> None:
     doc = load_bytes(name, png_bytes((320, 200), "navy", fmt), Settings())
     assert doc.kind == "image"
@@ -312,8 +339,9 @@ def test_multi_frame_tiff_has_one_page_per_frame(tmp_path: Path) -> None:
     assert all(p.page_count == 3 for p in doc.pages)
     for page, color in zip(doc.pages, colors, strict=True):
         with Image.open(io.BytesIO(render_page(doc, page))) as image:
-            assert image.convert("RGB").getpixel((10, 10)) == Image.new("RGB", (1, 1),
-                                                                         color).getpixel((0, 0))
+            assert image.convert("RGB").getpixel((10, 10)) == Image.new(
+                "RGB", (1, 1), color
+            ).getpixel((0, 0))
 
 
 def test_large_image_is_downscaled_when_rendered() -> None:
@@ -343,8 +371,9 @@ def noise_png(size: tuple[int, int] = (400, 400)) -> bytes:
     import random
 
     rng = random.Random(1)
-    image = Image.frombytes("RGB", size, bytes(rng.randrange(256) for _ in range(
-        size[0] * size[1] * 3)))
+    image = Image.frombytes(
+        "RGB", size, bytes(rng.randrange(256) for _ in range(size[0] * size[1] * 3))
+    )
     buffer = io.BytesIO()
     image.save(buffer, "PNG")
     return buffer.getvalue()
@@ -361,8 +390,7 @@ def test_truncated_image_is_a_warning_at_load() -> None:
 
 def test_image_render_errors_are_document_errors() -> None:
     doc = load_bytes("scan.png", noise_png(), Settings())
-    broken = Document(id=doc.id, name=doc.name, kind="image", data=doc.data[:5000],
-                      pages=doc.pages)
+    broken = Document(id=doc.id, name=doc.name, kind="image", data=doc.data[:5000], pages=doc.pages)
     with pytest.raises(DocumentError, match=r"scan\.png, page 1: could not be rendered"):
         render_page(broken, broken.pages[0])
     with pytest.raises(DocumentError, match="must be positive"):
@@ -376,8 +404,9 @@ def test_huge_image_is_refused_at_load() -> None:
         load_bytes("bomb.png", buffer.getvalue(), Settings())
 
 
-def test_image_pixel_limit_applies_per_frame(monkeypatch: pytest.MonkeyPatch,
-                                             tmp_path: Path) -> None:
+def test_image_pixel_limit_applies_per_frame(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     monkeypatch.setattr(documents_module, "MAX_IMAGE_PIXELS", 5000)
     path = tmp_path / "scan.tiff"
     small, big = Image.new("RGB", (50, 50)), Image.new("RGB", (100, 100))
@@ -395,8 +424,9 @@ def test_image_frame_count_is_checked_before_decoding(tmp_path: Path) -> None:
     assert len(load_bytes(path.name, path.read_bytes(), Settings(), max_pages=6).pages) == 6
 
 
-def test_frames_are_decoded_at_load_only_up_to_a_budget(monkeypatch: pytest.MonkeyPatch,
-                                                         tmp_path: Path) -> None:
+def test_frames_are_decoded_at_load_only_up_to_a_budget(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from PIL import TiffImagePlugin
 
     path = tmp_path / "scan.tiff"
@@ -421,7 +451,8 @@ def test_frames_are_decoded_at_load_only_up_to_a_budget(monkeypatch: pytest.Monk
 
 
 def test_gif_frames_past_the_decode_budget_are_not_reached_at_load(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     from PIL import GifImagePlugin
 
     path = tmp_path / "anim.gif"
@@ -552,15 +583,15 @@ def test_large_jpeg_is_decoded_at_reduced_size() -> None:
 
 # -- text -----------------------------------------------------------------------
 
+
 def test_short_text_file_is_one_page() -> None:
-    doc = load_bytes("notes.md", b"# Notes\n\nThe VS1 wall is non-load-bearing.",
-                     Settings())
+    doc = load_bytes("notes.md", b"# Notes\n\nThe F1 wall is non-load-bearing.", Settings())
     assert doc.kind == "text"
     assert len(doc.pages) == 1
     page = doc.pages[0]
     assert page.kind == "text"
     assert not page.can_render
-    assert "VS1" in page.text
+    assert "F1" in page.text
 
 
 def test_long_text_is_split_into_pages_at_paragraphs() -> None:
@@ -594,7 +625,7 @@ def test_huge_paragraph_between_normal_ones() -> None:
 
 def test_short_last_chunk_is_joined_to_the_one_before() -> None:
     long = "Lorem ipsum dolor sit amet. " * 125  # one paragraph, 3500 characters
-    text = long + "\n\nFire class EI60."
+    text = long + "\n\nFire class Test40."
     doc = load_bytes("spec.txt", text.encode(), Settings())
     assert len(doc.pages) == 1
     assert doc.pages[0].text == text
@@ -605,10 +636,9 @@ def test_short_last_chunk_is_joined_to_the_one_before() -> None:
     assert len(documents_module._chunk_text(long + "\n\n" + "w" * 200)) == 2
 
 
-@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be", "utf-8-sig",
-                                      "utf-32"])
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-16-le", "utf-16-be", "utf-8-sig", "utf-32"])
 def test_text_with_a_byte_order_mark_is_decoded(encoding: str) -> None:
-    text = "Room 101: fire class EI60, sound insulation R'w 44 dB. Äänieristys ✓"
+    text = "Room 101: fire class Test40, noise rating R'w 47 dB. Äänieristys ✓"
     bom = {"utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff"}.get(encoding, b"")
     doc = load_bytes("schedule.csv", bom + text.encode(encoding), Settings())
     assert doc.pages[0].text == text
@@ -650,13 +680,13 @@ def test_unsupported_types_are_document_errors(name: str) -> None:
         load_bytes(name, b"whatever", Settings())
 
 
-@pytest.mark.parametrize("name", ["data.csv", "data.json", "server.log", "README.rst",
-                                  "NOTES.TXT"])
+@pytest.mark.parametrize("name", ["data.csv", "data.json", "server.log", "README.rst", "NOTES.TXT"])
 def test_text_like_extensions_are_supported(name: str) -> None:
     assert load_bytes(name, b'{"a": 1}', Settings()).kind == "text"
 
 
 # -- folders and limits ---------------------------------------------------------
+
 
 def make_folder(root: Path) -> Path:
     (root / "sub").mkdir(parents=True)
@@ -730,8 +760,9 @@ def test_unreadable_files_become_warnings(tmp_path: Path) -> None:
     assert any("bad.png" in w for w in warnings)
 
 
-def test_file_that_cannot_be_read_becomes_a_warning(tmp_path: Path,
-                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_that_cannot_be_read_becomes_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "notes.txt").write_text("fine")
     (tmp_path / "locked.txt").write_text("secret")
     real_read = Path.read_bytes
@@ -747,8 +778,9 @@ def test_file_that_cannot_be_read_becomes_a_warning(tmp_path: Path,
     assert "locked.txt: could not be read (Permission denied), skipped." in docs[0].warnings
 
 
-def test_file_that_cannot_be_stated_becomes_a_warning(tmp_path: Path,
-                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+def test_file_that_cannot_be_stated_becomes_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "notes.txt").write_text("fine")
     (tmp_path / "locked.txt").write_text("in a folder we may not search")
     real_stat = Path.stat
@@ -764,8 +796,10 @@ def test_file_that_cannot_be_stated_becomes_a_warning(tmp_path: Path,
     assert "locked.txt: could not be read (Permission denied), skipped." in docs[0].warnings
 
 
-@pytest.mark.skipif(not hasattr(__import__("os"), "geteuid") or __import__("os").geteuid() == 0,
-                    reason="needs file permissions (not root)")
+@pytest.mark.skipif(
+    not hasattr(__import__("os"), "geteuid") or __import__("os").geteuid() == 0,
+    reason="needs file permissions (not root)",
+)
 def test_chmod_000_file_is_skipped_with_a_warning(tmp_path: Path) -> None:
     (tmp_path / "notes.txt").write_text("fine")
     locked = tmp_path / "unreadable.txt"
@@ -850,6 +884,7 @@ def test_load_many_sets_paths(tmp_path: Path) -> None:
 
 # -- collections ----------------------------------------------------------------
 
+
 def test_collection_from_path(tmp_path: Path) -> None:
     root = make_folder(tmp_path / "docs")
     collection = Collection.from_path(root, Settings())
@@ -862,30 +897,33 @@ def test_collection_from_path(tmp_path: Path) -> None:
 
 
 def test_collection_from_files() -> None:
-    collection = Collection.from_files([("a.txt", b"Alpha " * 20), ("b.png", png_bytes())],
-                                       settings=Settings())
+    collection = Collection.from_files(
+        [("a.txt", b"Alpha " * 20), ("b.png", png_bytes())], settings=Settings()
+    )
     assert collection.name == "Uploaded files"
     assert collection.source == "upload"
     assert [p.kind for p in collection.pages] == ["text", "image"]
 
 
-def test_collection_lookups(r_y001: Collection) -> None:
-    page = r_y001.pages[13]
-    assert r_y001.page(page.id) is page
-    assert r_y001.document(page.doc_id) is r_y001.documents[0]
+def test_collection_lookups(synthetic_manual: Collection) -> None:
+    page = synthetic_manual.pages[13]
+    assert synthetic_manual.page(page.id) is page
+    assert synthetic_manual.document(page.doc_id) is synthetic_manual.documents[0]
     with pytest.raises(NotFoundError):
-        r_y001.page("nope-1")
+        synthetic_manual.page("nope-1")
     with pytest.raises(NotFoundError):
-        r_y001.document("nope")
+        synthetic_manual.document("nope")
 
 
-def test_collection_keyword_index_covers_every_page(r_y001: Collection) -> None:
-    assert len(r_y001.index.docs) == 15
-    scores = r_y001.index.scores("VS4 partition wall against AHU room")
+def test_collection_keyword_index_covers_every_page(synthetic_manual: Collection) -> None:
+    assert len(synthetic_manual.index.docs) == 15
+    scores = synthetic_manual.index.scores("F4 equipment panel against AHU room")
     assert max(range(15), key=scores.__getitem__) == 13
 
 
-def test_collection_image_cache(r_y001: Collection, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_collection_image_cache(
+    synthetic_manual: Collection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     calls: list[int] = []
     real = documents_module.render_page
 
@@ -896,27 +934,31 @@ def test_collection_image_cache(r_y001: Collection, monkeypatch: pytest.MonkeyPa
     import jevkit.collection as collection_module
 
     monkeypatch.setattr(collection_module, "render_page", counting)
-    page = r_y001.pages[0]
-    first = r_y001.image(page, dpi=30)
-    assert r_y001.image(page, dpi=30) is first
+    page = synthetic_manual.pages[0]
+    first = synthetic_manual.image(page, dpi=30)
+    assert synthetic_manual.image(page, dpi=30) is first
     assert len(calls) == 1
-    r_y001.image(page, dpi=31)  # another resolution is another entry
+    synthetic_manual.image(page, dpi=31)  # another resolution is another entry
     assert len(calls) == 2
-    r_y001._max_cached_images = 2
-    r_y001.image(r_y001.pages[1], dpi=30)  # evicts the oldest (page 1 at 30 dpi)
-    r_y001.image(page, dpi=30)
+    synthetic_manual._max_cached_images = 2
+    synthetic_manual.image(
+        synthetic_manual.pages[1], dpi=30
+    )  # evicts the oldest (page 1 at 30 dpi)
+    synthetic_manual.image(page, dpi=30)
     assert len(calls) == 4
 
 
 def test_collection_image_renders_once_for_concurrent_requests(
-        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import threading
     import time
 
     import jevkit.collection as collection_module
 
-    collection = Collection.from_files([("a.png", png_bytes()), ("b.png", png_bytes())],
-                                       settings=Settings())
+    collection = Collection.from_files(
+        [("a.png", png_bytes()), ("b.png", png_bytes())], settings=Settings()
+    )
     calls: list[str] = []
     real = documents_module.render_page
 
@@ -928,8 +970,9 @@ def test_collection_image_renders_once_for_concurrent_requests(
     monkeypatch.setattr(collection_module, "render_page", slow)
     results: list[bytes] = []
     pages = [collection.pages[0]] * 6 + [collection.pages[1]] * 2
-    threads = [threading.Thread(target=lambda p=p: results.append(collection.image(p)))
-               for p in pages]
+    threads = [
+        threading.Thread(target=lambda p=p: results.append(collection.image(p))) for p in pages
+    ]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -956,13 +999,15 @@ def test_collection_image_failure_is_not_cached(monkeypatch: pytest.MonkeyPatch)
     assert collection.image(page).startswith(b"\x89PNG")
 
 
-async def test_collection_image_async(r_y001: Collection) -> None:
-    data = await r_y001.image_async(r_y001.pages[0], dpi=30)
+async def test_collection_image_async(synthetic_manual: Collection) -> None:
+    data = await synthetic_manual.image_async(synthetic_manual.pages[0], dpi=30)
     assert data.startswith(b"\x89PNG")
 
 
-def test_collection_uses_settings_dpi(r_y001_docs: list[Document]) -> None:
-    collection = Collection(r_y001_docs, name="x", source="x", settings=Settings(image_dpi=36))
+def test_collection_uses_settings_dpi(synthetic_manual_docs: list[Document]) -> None:
+    collection = Collection(
+        synthetic_manual_docs, name="x", source="x", settings=Settings(image_dpi=36)
+    )
     width, height = image_size(collection.image(collection.pages[0]))
     assert (width, height) == pytest.approx((298, 421), abs=2)
 
@@ -975,14 +1020,21 @@ def test_collection_summary(tmp_path: Path) -> None:
     assert summary["page_count"] == 1
     assert any("bad.pdf" in w for w in summary["warnings"])
     page = summary["documents"][0]["pages"][0]
-    assert page == {"id": page["id"], "number": 1, "has_text": True, "can_render": False,
-                    "chars": 120}
+    assert page == {
+        "id": page["id"],
+        "number": 1,
+        "has_text": True,
+        "can_render": False,
+        "chars": 120,
+    }
 
 
 def test_registry_evicts_oldest_and_reports_missing() -> None:
     registry = CollectionRegistry(max_collections=2)
-    made = [registry.add(Collection.from_files([("a.txt", b"a")], settings=Settings()))
-            for _ in range(3)]
+    made = [
+        registry.add(Collection.from_files([("a.txt", b"a")], settings=Settings()))
+        for _ in range(3)
+    ]
     assert [c.id for c in registry.list()] == [made[1].id, made[2].id]
     assert registry.get(made[2].id) is made[2]
     with pytest.raises(NotFoundError, match="no longer loaded"):

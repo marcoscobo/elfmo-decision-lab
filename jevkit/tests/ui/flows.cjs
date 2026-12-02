@@ -172,8 +172,8 @@ const tests = {
     await openPath(t, "A", "alpha");
     kindButton(t, "choice").click();
     const input = t.$("#option-input");
-    input.value = "C30/37"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
-    input.value = "C35/45"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
+    input.value = "Finish/Alpha"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
+    input.value = "Finish/Beta"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
     input.value = "C40/50 half typed";
     kindButton(t, "scale").click();
     assert.equal(input.value, "", "scale has its own draft");
@@ -186,7 +186,7 @@ const tests = {
     kindButton(t, "choice").click();
     assert.equal(input.value, "C40/50 half typed");
     const chips = t.$$("#chips .chip").filter((c) => !c.classList.contains("chip-fixed")).map((c) => c.textContent);
-    assert.deepEqual(chips, ["C30/37", "C35/45"]);
+    assert.deepEqual(chips, ["Finish/Alpha", "Finish/Beta"]);
   },
 
   async not_stated_chip_rule() {
@@ -195,7 +195,7 @@ const tests = {
     kindButton(t, "choice").click();
     const input = t.$("#option-input");
     const fixed = () => t.$$("#chips .chip-fixed").length;
-    input.value = "C30/37 | Not stated on the drawing"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
+    input.value = "Finish/Alpha | Not stated on the drawing"; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
     assert.equal(fixed(), 1, "server adds its own option for 'Not stated on the drawing'");
     input.value = "Not  stated."; input.dispatchEvent(makeEvent("keydown", { key: "Enter" }));
     assert.equal(fixed(), 0, "'Not  stated.' is the not-stated option");

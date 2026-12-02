@@ -2,13 +2,47 @@
 
 Compare **large RAG** with **adaptive RAG controlled by a Jev-style decision model**. Both methods search the same documents. The adaptive method starts with a small context, checks whether it contains enough evidence, generates a candidate answer, and checks its grounding, completeness and usefulness. A rejected candidate restarts the loop at a larger N.
 
-The app, diagrams and reports are in English. Live calls support **OpenAI, Anthropic and Google Gemini**, using each selected provider for both answer generation and evidence/answer checks. This implements the Jev pattern; it does not call TypeSafe Jev.
+The app, diagrams and reports are in English. Live RAG calls support **OpenAI, Anthropic and Google Gemini**, using each selected provider for both answer generation and evidence/answer checks. The RAG experiment implements the Jev pattern. The optional [Jevkit Python toolkit](jevkit/README.md) calls **TypeSafe Jev through OpenRouter** for typed document questions and judging other agents.
 
 - [Source code](https://github.com/marcoscobo/elfmo-decision-lab)
 - [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
 - [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
 The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop, HTML reports, multi-provider support and golden evaluation in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
+
+## Two experiments, one repository
+
+| Component | Purpose | Run it | Credentials |
+|---|---|---|---|
+| Decision Lab web app | Compare fixed large RAG against adaptive retrieval, generation and answer verification; evaluate a selected private golden dataset | Docker below, or the protected hosted installation | OpenAI, Anthropic or Gemini key entered in the tab |
+| [Jevkit](jevkit/README.md) | Typed decisions over document text/page images; local CLI, Python API, agent judge and page benchmarks | Optional local Python setup below | Separate OpenRouter key |
+
+```mermaid
+flowchart LR
+  S[Authorised source documents] --> R[Decision Lab: local BM25 index]
+  R --> AB[Large vs adaptive RAG]
+  G[Separate golden references] --> J[Post-run reference judge]
+  AB --> J
+  J --> O[HTML and CSV reports]
+  S --> K[Jevkit: text and page images]
+  K --> T[TypeSafe Jev typed decisions]
+  T --> B[Separate page benchmarks and judge reports]
+```
+
+The two benchmarks measure different tasks. Decision Lab compares retrieval and free-form answer generation. Jevkit's oracle-page benchmark compares typed answers when the relevant page is supplied. Their accuracy and savings are not interchangeable. Jevkit is not connected to the public web API or deployed to Vercel; its single-user server has no account authentication. Keep it on loopback. Neither component ships source documents, private references or API keys.
+
+For the optional toolkit, install Python 3.11+ and use the same authorised **source-only** dataset folder or a chosen document. Keep evaluation references separate from the folder being searched:
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install './jevkit[web,dev]'
+# Set JEVKIT_KEY_FILE to a key file outside this checkout,
+# or set OPENROUTER_API_KEY using your normal secret-management mechanism.
+.venv/bin/jevkit ask /absolute/path/to/source-documents "Is a maintenance interval stated?"
+.venv/bin/jevkit serve --host 127.0.0.1
+```
+
+Open the toolkit at [localhost:8765](http://localhost:8765). Its key is separate from the provider key entered in Decision Lab. Use `.venv/bin/jevkit --help` for typed question options, judge and budgeted benchmark commands. Stop the local toolkit with Ctrl+C. Offline tests for both components run in the same GitHub verification workflow.
 
 ## Start with your consortium datasets
 
@@ -124,7 +158,7 @@ The loop stops at maximum N, the context budget or the end of ranked results. No
 2. Select OpenAI, Anthropic or Google Gemini in **AI connection**, enter its API key, and choose **Live comparison**.
 3. Run one question or the available question suite. Suite questions run sequentially with the current settings.
 4. Review the two answers, evidence gates and every answer attempt. Expand the passage drawers to see the text sent to each call.
-5. In **Test results**, choose **Download suite HTML**. You can also download the whole session as HTML or JSON, or one comparison as HTML.
+5. In **Test results**, download the suite as HTML or CSV. Session and individual comparison exports are also available.
 
 The standalone HTML report works offline and needs no external scripts, fonts or services. It includes:
 
@@ -136,6 +170,8 @@ The standalone HTML report works offline and needs no external scripts, fonts or
 - Per-question and aggregate comparisons, human reviews and incomplete-usage caveats.
 
 A cancelled or failed suite can export the comparisons already received and is explicitly marked partial. An in-flight request whose response never arrives cannot be reconstructed by the browser. Results and the last suite stay in tab memory; download before reloading. Reports contain dataset text, so treat them with the same access restrictions as the source documents. **API keys are never included in exports.**
+
+CSV exports use **one question per row**, with both answers, settings, token/cost ledgers and completion status. The **last column** contains the complete used chunks, separated by semicolons and labelled by method, stage and attempt. CSV fields preserve commas, quotes and line breaks through standard quoting; text that could be interpreted as a spreadsheet formula is escaped. Import the file as UTF-8 comma-delimited CSV. Spreadsheet cell-size limits can truncate very large evidence cells; the HTML report retains the full navigable evidence.
 
 ## Evaluate a golden dataset
 
@@ -166,7 +202,7 @@ For every golden question:
 3. Count up to two extra judging calls per question. Anthropic judge output is billable; native decision output is not. Keep evaluation tokens/cost separate from both RAG strategy ledgers and include them in the overall benchmark spend.
 4. Show reference checks for both methods. **Quality-qualified savings** require both answers to pass all three criteria at the configured threshold with complete usage. A cheaper rejected answer does not count as equivalent savings.
 
-In **Test results**, choose **Download golden HTML report**. It includes the selected dataset/revision, every question and reference, both answers and criterion scores, all attempts, complete chunks, tokens, RAG costs, separate evaluation costs and quality-qualified aggregate savings. Original A/B answer-pair statistics are marked ungraded. The report works offline and contains private reference/source text; share it accordingly.
+In **Test results**, download the golden report as **HTML or CSV**. It includes the selected dataset/revision, every question and reference, both answers and criterion scores, all attempts, complete chunks, tokens, RAG costs, separate evaluation costs and quality-qualified savings. The CSV puts one evaluated question per row and the full semicolon-separated evidence in its last column. Original A/B answer-pair statistics in HTML are marked ungraded. Both formats contain private reference/source text; share them accordingly.
 
 The suite runs sequentially. You may cancel and download received results as a partial report, including when no case completed. An in-flight response that never arrives cannot be reconstructed, so its usage may be missing. Keep the tab open and download before reloading or replacing the last golden run. Dataset revision changes stop further requests rather than silently mixing references.
 
@@ -212,6 +248,7 @@ Requires Node.js 22, Python 3.10+ and Poppler (`pdftotext`, `pdfinfo`). On macOS
 ```sh
 npm ci
 python3 scripts/build_rag.py /absolute/path/to/consortium-datasets --output data --ensure
+python3 scripts/build_golden.py /absolute/path/to/consortium-datasets --output data --ensure
 npm run dev
 ```
 
@@ -238,8 +275,10 @@ python3 tests/indexer.test.py
 python3 tests/golden_indexer.test.py
 npm run typecheck
 npm run build
+# Optional toolkit, after installing its dev extra as above:
+cd jevkit && ../.venv/bin/python -m pytest -q
 ```
 
-GitHub Actions runs these checks and verifies Docker startup using synthetic documents. Tests run without paid provider keys. They cover increasing-N retries after answer rejection, grounding/citation checks, independent branches, cumulative context and costs, provider failures/refusals/malformed output, source provenance, HTML escaping and offline report content, indexing exclusions/deduplication/line spans and freshness. Private-corpus integration tests run when an index is present; absent corpus files are explicitly skipped. Those tests use only examples whose sources exist in the selected corpus.
+GitHub Actions runs the web checks, verifies Docker startup using synthetic documents and runs the optional toolkit's offline tests in a separate job. Tests run without paid provider keys. They cover increasing-N retries after answer rejection, grounding/citation checks, independent branches, cumulative context and costs, provider failures/refusals/malformed output, source provenance, HTML escaping and offline report content, indexing exclusions/deduplication/line spans and freshness. Private-corpus integration tests run when an index is present; absent corpus files are explicitly skipped. Those tests use only examples whose sources exist in the selected corpus.
 
 For the full Docker path, start with an empty index volume, supply `DATASETS_PATH`, inspect the startup logs, preview retrieval, then recreate the container to verify index reuse. A real benchmark of answer quality and savings requires entering a key for the selected provider in the app; substituted provider tests are not presented as live model measurements.

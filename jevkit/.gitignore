@@ -9,6 +9,7 @@ mlartifacts/
 logs/
 .env
 k.txt
+.openrouter_key
 *.key
 runs/
 mlflow.db

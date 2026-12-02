@@ -18,7 +18,7 @@ Example::
 
     collection = Collection.from_path("~/Downloads/drawings")
     async with JevClient() as jev:
-        result = await Engine(jev).ask(collection, Question.yesno("Is VS1 load-bearing?"))
+        result = await Engine(jev).ask(collection, Question.yesno("Is sample F1 highlighted?"))
     print(result.answer.label, result.evidence[0].doc_name, result.evidence[0].page_number)
 """
 
@@ -39,7 +39,7 @@ from .errors import DocumentError, JevkitError, JevRequestError
 from .questions import Answer, Question, QuestionKind
 from .retrieval import Candidate, combined_ranking, judge_relevance
 
-# Measured on 67 questions: 66 scoped correctly (an earlier, looser wording got 49).
+# Ask whether answering requires combining information across the collection.
 _WHOLE_QUESTION = Question.yesno(
     "Is this a question about the collection as a whole: does it ask to count, list, rank or "
     "compare items across several pages, sheets or documents (for example 'how many "
@@ -254,7 +254,8 @@ class Engine:
         image_pages = [p for p in pages if p.can_render and (mode is Mode.IMAGE or not p.has_text)]
         if mode is Mode.TEXT:
             image_pages = []
-        if len(image_pages) > self.MAX_ALL_IMAGES:
+        truncated_images = len(image_pages) > self.MAX_ALL_IMAGES
+        if truncated_images:
             notes.append(f"Only the first {self.MAX_ALL_IMAGES} of {len(image_pages)} page "
                          "images were included.")
             image_pages = image_pages[: self.MAX_ALL_IMAGES]
@@ -287,7 +288,8 @@ class Engine:
         meter.add(usage)
         refs = [PageRef.of(p) for p in sent]
         attempt = Attempt(pages=refs, read_as=read_as, answer=answer, usage=usage)
-        return AskResult(question=question, answer=answer, needs_review=not answer.sure,
+        return AskResult(question=question, answer=answer,
+                         needs_review=not answer.sure or bool(left_out) or truncated_images,
                          scope=Scope.ALL, read_as=read_as, evidence=refs, attempts=[attempt],
                          usage=meter.usage, seconds=0.0, notes=notes)
 
