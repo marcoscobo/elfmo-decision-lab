@@ -1,15 +1,23 @@
 import { z } from "zod";
+import { modelIds, decisionModelIds, providerIds, providerConfigs } from "./models";
+export { modelIds } from "./models";
+export type { GenerationModel, DecisionModel, ProviderId } from "./models";
 
-export const modelIds = ["gpt-6-sol", "gpt-6-luna"] as const;
-export type GenerationModel = typeof modelIds[number];
 export const inputSchema = z.object({
+  provider: z.enum(providerIds).default("openai"), decisionModel: z.enum(decisionModelIds).optional(),
   mode: z.enum(["preview", "live"]), query: z.string().trim().min(3).max(2000),
   initialN: z.number().int().min(1).max(64), maxN: z.number().int().min(2).max(128),
   maxContextTokens: z.number().int().min(2000).max(60000),
   threshold: z.number().min(0.5).max(0.99), generationModel: z.enum(modelIds),
-}).refine(value => value.initialN <= value.maxN, "Initial N must not exceed maximum N");
+}).transform(value => ({ ...value, decisionModel: value.decisionModel ?? providerConfigs[value.provider].defaultDecisionModel }))
+  .superRefine((value, context) => {
+    if (value.initialN > value.maxN) context.addIssue({ code: "custom", message: "Initial N must not exceed maximum N" });
+    const config = providerConfigs[value.provider];
+    if (!config.models.includes(value.generationModel)) context.addIssue({ code: "custom", path: ["generationModel"], message: "Answer model does not belong to selected provider" });
+    if (!config.decisionModels.includes(value.decisionModel)) context.addIssue({ code: "custom", path: ["decisionModel"], message: "Decision model does not belong to selected provider" });
+  });
 export type RunInput = z.infer<typeof inputSchema>;
-export const defaultInput: RunInput = { mode: "preview", query: "", initialN: 2, maxN: 64, maxContextTokens: 32000, threshold: 0.8, generationModel: "gpt-6-sol" };
+export const defaultInput: RunInput = { provider: "openai", decisionModel: "gpt-6-luna", mode: "preview", query: "", initialN: 2, maxN: 64, maxContextTokens: 32000, threshold: 0.8, generationModel: "gpt-6-sol" };
 export type SourceFormat = "pdf" | "md" | "json" | "bdf" | "f06";
 export type SourceLocation = { documentId?: string; filename?: string; sourcePath?: string; format?: SourceFormat; page?: number; lineStart?: number; lineEnd?: number };
 export type CorpusDocument = SourceLocation & { id: string; filename: string; title: string; collection: string; pages: number; sha256: string };

@@ -2,13 +2,13 @@
 
 Compare **large RAG** with **adaptive RAG controlled by a Jev-style decision model**. Both methods search the same documents. The adaptive method starts with a small context, checks whether it contains enough evidence, generates a candidate answer, and checks its grounding, completeness and usefulness. A rejected candidate restarts the loop at a larger N.
 
-The app, diagrams and reports are in English. Live calls use **OpenAI Decisions / GPT-6 Luna** for decisions and **OpenAI Responses** for answers. This implements the Jev pattern; it does not call TypeSafe Jev.
+The app, diagrams and reports are in English. Live calls support **OpenAI, Anthropic and Google Gemini**, using each selected provider for both answer generation and evidence/answer checks. This implements the Jev pattern; it does not call TypeSafe Jev.
 
 - [Source code](https://github.com/marcoscobo/elfmo-decision-lab)
 - [Hosted installation](https://elfmo-decision-lab.vercel.app) — Vercel Authentication required; access to the project is needed.
 - [ELFMoHub](https://github.com/ELFMo/ELFMoHub)
 
-The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop and HTML reports in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
+The hosted installation currently runs the earlier [runtime commit `22611c8`](https://github.com/marcoscobo/elfmo-decision-lab/commit/22611c80b6fcf8fa26245daf468f5ec6b934bd31). The Siemens expansion, answer-verification loop, HTML reports and multi-provider support in this update are available from the source/Docker setup below; publishing to GitHub does not redeploy the private hosted corpus.
 
 ## Start with your consortium datasets
 
@@ -39,7 +39,7 @@ At startup the container:
 3. Builds the local index into the private `rag-index` Docker volume, or reuses it if the source inventory and builder configuration match.
 4. Starts the web app only after the index is ready.
 
-An OpenAI key is **not** required to start or preview retrieval. Enter a key in **OpenAI connection** for live comparisons; it needs access to Decisions and the selected answer model. The key stays in browser memory and is cleared by reloading. `Use key in this tab` makes no call; `Test access` makes two small billable calls with fictional test data.
+An API key is **not** required to start or preview retrieval. Select a provider in **AI connection** and enter its key for live comparisons. The key must have access to the listed answer and decision services. Switching provider removes the current key before any request can be sent. The key stays in browser memory and is cleared by reloading. `Use key in this tab` makes no call; `Test access` makes two small billable calls with fictional test data.
 
 ```sh
 # Stop the app; preserve the generated index.
@@ -51,6 +51,22 @@ docker compose down --volumes
 ```
 
 If you supplied the path only in your shell, prefix subsequent Compose commands with the same `DATASETS_PATH=...` assignment. Using `.env` avoids repeating it. The external datasets folder stays outside Git. `.env`, keys, generated indexes, PDFs and solver files are ignored. Markdown/JSON datasets placed under an arbitrary folder inside the checkout are not automatically ignored; use the external path shown above. The Docker build context excludes datasets and indexes; document content is **not baked into the image**. The app binds to `127.0.0.1:3000`, runs as a non-root user and has a read-only filesystem apart from its index volume and temporary directory.
+
+## Supported AI providers
+
+| Provider | Answer models | Decision / evaluation model | Implementation |
+|---|---|---|---|
+| OpenAI | `gpt-6-sol`, `gpt-6-luna` | `gpt-6-luna` | Native Decisions API for checks; Responses for answers. |
+| Anthropic | `claude-sonnet-5-5`, `claude-haiku-5-5` | `claude-haiku-5-5` | Messages API with structured JSON: **LLM judge**, not a dedicated discriminative decision endpoint. Its generated scores are not calibrated probabilities and output tokens are billed. |
+| Google Gemini | `gemini-3.8-flash` | `gemini-decision-1` | Native Gemini Decisions (`v1beta`) for checks; structured GenerateContent for answers. |
+
+Use a **workspace-scoped Anthropic Developer API key**. Organization-scoped keys requiring a separate `anthropic-workspace-id` header are not supported by this key-only UI. Gemini requires a **Gemini Developer API / AI Studio key**; Vertex AI credentials are not interchangeable with that native Decisions endpoint. Model/service access, quotas and availability depend on the provider account.
+
+The API key is never persisted, logged or exported. The server validates model/provider pairings and uses fixed official endpoints; there is no automatic cross-provider fallback. Viewing a historical run from another provider also clears the key. Both paths use the same answer model within a run. Native API shapes and usage differ: Anthropic cache counters are normalized into total input, and Gemini billed thoughts are included in output. The report retains the actual model IDs returned by each service.
+
+A shared `o200k_base` estimate lets you compare the same RAG text; it is **not** the native Anthropic/Gemini tokenizer. Billing uses provider-reported usage. An 80% threshold does not have identical calibration across providers, and mixed-provider session totals are descriptive, not a provider leaderboard.
+
+Official decision/evaluation references: [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions), [Claude classification](https://platform.claude.com/cookbook/capabilities-classification-guide), [Gemini Decisions](https://aistudio.google.com/docs/decisions-api).
 
 ## What gets indexed
 
@@ -105,7 +121,7 @@ The loop stops at maximum N, the context budget or the end of ranked results. No
 ## Run and download a report
 
 1. Use **Retrieval preview** to inspect actual ranked passages and possible expansion steps without API calls. Preview cost estimates exclude answer verification, output and possible repeated generations; they are not measured savings.
-2. Enter your OpenAI key and choose **Live comparison**.
+2. Select OpenAI, Anthropic or Google Gemini in **AI connection**, enter its API key, and choose **Live comparison**.
 3. Run one question or the available question suite. Suite questions run sequentially with the current settings.
 4. Review the two answers, evidence gates and every answer attempt. Expand the passage drawers to see the text sent to each call.
 5. In **Test results**, choose **Download suite HTML**. You can also download the whole session as HTML or JSON, or one comparison as HTML.
@@ -134,17 +150,25 @@ A cancelled or failed suite can export the comparisons already received and is e
 
 Context and cost reduction percentages require both paths to publish an answer and both usage ledgers to be complete. Negative reduction means the adaptive method used more context or cost more. Session cost totals include fully reported abstentions and label them separately; mixed settings remain visible and are not a controlled benchmark. Model approval is an estimate, not proof of factual correctness: inspect evidence before claiming equivalent answer quality.
 
-Prompt caching is disabled using explicit mode without breakpoints so one branch does not subsidise the other. Any reported cache usage is priced separately. Costs are Standard USD list-rate estimates, not an invoice, and exclude hosting/indexing resources.
+OpenAI prompt caching is disabled explicitly; Anthropic requests omit opt-in cache controls. Gemini answer generation can use automatic implicit caching, which cannot be uniformly disabled by this app. Any reported cache usage is priced separately and may affect the comparison. The app does not alter prompts with random nonces or route keys to another provider. Native decision APIs and LLM judges are recorded distinctly. Costs are Standard USD list-rate estimates, not an invoice, and exclude hosting/indexing resources.
 
-Pricing snapshot dated **2026-12-01**, USD per million tokens:
+Pricing snapshot dated **2026-12-02**, USD per million tokens:
 
 | Service | Input | Output | Cache read | Cache write |
 |---|---:|---:|---:|---:|
 | GPT-6 Sol Responses | $2 | $10 | $0.20 | $2.50 |
 | GPT-6 Luna Responses | $0.10 | $0.50 | $0.01 | $0.125 |
 | GPT-6 Luna Decisions | $0.10 | Not billed | $0.01 | $0.125 |
+| Claude Sonnet 5.5 | $2 | $10 | $0.10 | $2.50 |
+| Claude Haiku 5.5 (answers or judge, ≤100k input) | $0.10 | $0.50 | $0.01 | $0.125 |
+| Claude Haiku 5.5 (>100k input) | $0.50 | $2.50 | $0.05 | $0.625 |
+| Gemini 3.8 Flash (through 2026-12-31) | $0.75 | $3.75 | $0.075 | — |
+| Gemini 3.8 Flash (from 2027-01-01) | $1.50 | $7.50 | $0.15 | — |
+| Gemini Decision 1 | $0.10 | Not billed | Not available | — |
 
-Sources: [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability).
+Anthropic cache-write rates shown are the 5-minute tier; this app does not request cache writes. Gemini prices include billed thinking tokens; the announced January rate change is applied by request date. Provider free tiers, negotiated rates, taxes and explicit cache storage charges are not simulated.
+
+Sources: [Anthropic models/pricing](https://platform.claude.com/docs/en/models/overview), [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing), [OpenAI pricing](https://developers.openai.com/api/docs/pricing), [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions#pricing-and-availability).
 
 ## Develop without Docker
 
@@ -169,7 +193,7 @@ The same Next.js source runs natively on Vercel; Docker is for reproducible loca
 5. Deploy source and **only the encrypted index**, with the matching secret. Exclude plaintext indexes, manifests, PDFs, source text and key files from the upload. The index is included in file tracing for `/api/compare` and `/api/corpus`.
 6. Confirm anonymous access to the app and data routes is blocked before sharing the URL. Record the source commit and corpus revision separately.
 
-On Vercel the server requires encryption and does not fall back to plaintext. The app has no raw-index download route. Standalone CDN/storage uploads have their own access policy; deployment authentication does not protect them automatically. Live calls send selected question/evidence to OpenAI, with Responses storage disabled; provider data policies still apply.
+On Vercel the server requires encryption and does not fall back to plaintext. The app has no raw-index download route. Standalone CDN/storage uploads have their own access policy; deployment authentication does not protect them automatically. Live calls send selected question/evidence only to the chosen provider. OpenAI Responses uses storage disabled; each provider's own data and retention policies still apply.
 
 ## Verification
 
@@ -180,6 +204,6 @@ npm run typecheck
 npm run build
 ```
 
-GitHub Actions runs these checks and verifies Docker startup using synthetic documents. Tests run without a paid OpenAI key. They cover increasing-N retries after answer rejection, grounding/citation checks, independent branches, cumulative context and costs, provider failures/refusals/malformed output, source provenance, HTML escaping and offline report content, indexing exclusions/deduplication/line spans and freshness. Private-corpus integration tests run when an index is present; absent corpus files are explicitly skipped. Those tests use only examples whose sources exist in the selected corpus.
+GitHub Actions runs these checks and verifies Docker startup using synthetic documents. Tests run without paid provider keys. They cover increasing-N retries after answer rejection, grounding/citation checks, independent branches, cumulative context and costs, provider failures/refusals/malformed output, source provenance, HTML escaping and offline report content, indexing exclusions/deduplication/line spans and freshness. Private-corpus integration tests run when an index is present; absent corpus files are explicitly skipped. Those tests use only examples whose sources exist in the selected corpus.
 
-For the full Docker path, start with an empty index volume, supply `DATASETS_PATH`, inspect the startup logs, preview retrieval, then recreate the container to verify index reuse. A real benchmark of answer quality and savings requires entering your key in the app; substituted provider tests are not presented as live model measurements.
+For the full Docker path, start with an empty index volume, supply `DATASETS_PATH`, inspect the startup logs, preview retrieval, then recreate the container to verify index reuse. A real benchmark of answer quality and savings requires entering a key for the selected provider in the app; substituted provider tests are not presented as live model measurements.

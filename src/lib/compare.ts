@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto";
 import { addUsage, zeroUsage, type Branch, type Comparison, type Preview, type Retrieval, type RunInput, type Passage, type Step, type GenerationAttempt, type AnswerVerification, type Usage, type StopReason } from "./types";
 import { retrieve, ladder, contextTokenCount, tokens } from "./rag";
 import { cost, inputCost, PRICING_DATE } from "./pricing";
+import { providerConfigs } from "./models";
 import { sufficient, verified, validCitations, PROTOCOL } from "./policy";
-import { GENERATION_PROMPT, generationInput, decisionInput, SUFFICIENCY_QUESTIONS, DECISION_MODEL, ProviderError, publicError, type Provider } from "./provider";
+import { GENERATION_PROMPT, generationInput, decisionInput, SUFFICIENCY_QUESTIONS, ProviderError, publicError, type Provider } from "./provider";
 
 export async function preview(input: RunInput, retrieval?: Retrieval): Promise<Preview> {
   const r = retrieval ?? await retrieve(input.query, input.maxN, input.maxContextTokens);
   let cumulative = 0;
   const levels = ladder(input.initialN, r.passages.length).map(n => {
     const selected = r.passages.slice(0, n);
-    cumulative += inputCost(tokens(decisionInput(input.query, selected)) + tokens(JSON.stringify(SUFFICIENCY_QUESTIONS)), "gpt-6-luna", true);
+    cumulative += inputCost(tokens(decisionInput(input.query, selected)) + tokens(JSON.stringify(SUFFICIENCY_QUESTIONS)), input.decisionModel, true);
     return { n, contextTokens: contextTokenCount(selected), generatorInputOnlyUsd: inputCost(tokens(GENERATION_PROMPT) + tokens(generationInput(input.query, selected)), input.generationModel), cumulativeDecisionInputOnlyUsd: cumulative };
   });
   return { mode: "preview", input, retrieval: r, ladder: levels, pricingDate: PRICING_DATE, protocol: PROTOCOL };
@@ -35,7 +36,7 @@ export async function compare(input: RunInput, provider: Provider, suppliedRetri
   }
   async function assess(branch: Branch, passages: Passage[]): Promise<Step> {
     const started = performance.now();
-    const step: Step = { n: passages.length, passages, contextTokens: contextTokenCount(passages), sufficient: null, relevant: null, accepted: false, usage: zeroUsage(), costUsd: 0, elapsedMs: 0, model: DECISION_MODEL, usageComplete: true };
+    const step: Step = { n: passages.length, passages, contextTokens: contextTokenCount(passages), sufficient: null, relevant: null, accepted: false, usage: zeroUsage(), costUsd: 0, elapsedMs: 0, model: input.decisionModel, usageComplete: true };
     let reported = false;
     try {
       const result = await provider.assess(input.query, passages);
@@ -46,7 +47,7 @@ export async function compare(input: RunInput, provider: Provider, suppliedRetri
       if (!reported) { const failure = failedCall(error); step.usage = failure.usage; step.usageComplete = failure.usageComplete; step.model = failure.model ?? step.model; }
       step.error = publicError(error);
     }
-    step.costUsd = cost(step.usage, DECISION_MODEL, true); step.elapsedMs = elapsed(started);
+    step.costUsd = cost(step.usage, input.decisionModel, true); step.elapsedMs = elapsed(started);
     recordDecision(branch, "sufficiency", step.usage, step.costUsd, step.usageComplete);
     branch.steps.push(step); return step;
   }
@@ -72,7 +73,7 @@ export async function compare(input: RunInput, provider: Provider, suppliedRetri
   }
   async function verify(branch: Branch, attempt: GenerationAttempt): Promise<AnswerVerification> {
     const started = performance.now();
-    const check: AnswerVerification = { grounded: null, complete: null, useful: null, accepted: false, usage: zeroUsage(), costUsd: 0, elapsedMs: 0, model: DECISION_MODEL, usageComplete: true };
+    const check: AnswerVerification = { grounded: null, complete: null, useful: null, accepted: false, usage: zeroUsage(), costUsd: 0, elapsedMs: 0, model: input.decisionModel, usageComplete: true };
     let reported = false;
     try {
       // Check exactly the candidate and context from this generation, never baseline output or a larger pool.
@@ -84,7 +85,7 @@ export async function compare(input: RunInput, provider: Provider, suppliedRetri
       if (!reported) { const failure = failedCall(error); check.usage = failure.usage; check.usageComplete = failure.usageComplete; check.model = failure.model ?? check.model; }
       check.error = publicError(error);
     }
-    check.costUsd = cost(check.usage, DECISION_MODEL, true); check.elapsedMs = elapsed(started);
+    check.costUsd = cost(check.usage, input.decisionModel, true); check.elapsedMs = elapsed(started);
     recordDecision(branch, "verification", check.usage, check.costUsd, check.usageComplete);
     attempt.verification = check; attempt.usageComplete &&= check.usageComplete;
     attempt.accepted = check.accepted;
@@ -145,5 +146,5 @@ export async function compare(input: RunInput, provider: Provider, suppliedRetri
   // The branches share ranking and generation instructions, never answers or decisions.
   const [baseline, adaptive] = await Promise.all([baselinePath(), adaptivePath()]);
   const comparable = baseline.outcome === "answer" && adaptive.outcome === "answer" && baseline.usageComplete && adaptive.usageComplete;
-  return { mode: "live", id: randomUUID(), timestamp: new Date().toISOString(), input, baseline, adaptive, retrieval: { totalMatches: r.totalMatches, contextTokens: r.contextTokens, budgetLimited: r.budgetLimited, revision: r.revision, searchMs: r.searchMs }, contextSavedPercent: comparable && baseline.generatorContextTokens > 0 ? (1 - adaptive.generatorContextTokens / baseline.generatorContextTokens) * 100 : null, costSavedPercent: comparable && baseline.totalCostUsd > 0 ? (1 - adaptive.totalCostUsd / baseline.totalCostUsd) * 100 : null, totalCostUsd: baseline.totalCostUsd + adaptive.totalCostUsd, pricingDate: PRICING_DATE, protocol: PROTOCOL, provider: "OpenAI Decisions (Jev-style sufficiency and answer verification)", elapsedMs: elapsed(start) };
+  return { mode: "live", id: randomUUID(), timestamp: new Date().toISOString(), input, baseline, adaptive, retrieval: { totalMatches: r.totalMatches, contextTokens: r.contextTokens, budgetLimited: r.budgetLimited, revision: r.revision, searchMs: r.searchMs }, contextSavedPercent: comparable && baseline.generatorContextTokens > 0 ? (1 - adaptive.generatorContextTokens / baseline.generatorContextTokens) * 100 : null, costSavedPercent: comparable && baseline.totalCostUsd > 0 ? (1 - adaptive.totalCostUsd / baseline.totalCostUsd) * 100 : null, totalCostUsd: baseline.totalCostUsd + adaptive.totalCostUsd, pricingDate: PRICING_DATE, protocol: PROTOCOL, provider: `${providerConfigs[input.provider].label} · ${providerConfigs[input.provider].decisionService}`, elapsedMs: elapsed(start) };
 }

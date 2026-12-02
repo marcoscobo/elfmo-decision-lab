@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { exportHtmlReport } from "../src/lib/report";
+import { providerConfigs } from "../src/lib/models";
 import { addUsage, defaultInput, zeroUsage, type AnswerVerification, type Branch, type Comparison, type GenerationAttempt, type Passage, type Step, type Usage } from "../src/lib/types";
 
 const usage = (input: number, output = 0, cached = 0, cacheWrite = 0): Usage => ({ input, output, cached, cacheWrite, calls: 1 });
@@ -75,7 +76,7 @@ test("all evidence, answers, reviews and metadata are text escaped; arbitrary cr
   result.retrieval.revision = payload;
   result.adaptive.error = payload;
   Object.assign(result, { apiKey: "sk-secret-do-not-export", request: { authorization: "Bearer another-secret" } });
-  Object.assign(result.input, { apiKey: "sk-secret-in-form" });
+  Object.assign(result.input, { apiKey: "sk-secret-in-form", decisionModel: payload });
   const html = exportHtmlReport([result], { "run-1": payload }, { title: payload, generatedAt: payload, suiteId: payload, startedAt: payload });
   assert.ok(html.includes("&lt;/script&gt;&lt;img src=&quot;https://attacker.invalid/steal&quot; onerror=&#39;alert(1)&#39;&gt;&amp;"));
   assert.ok(!html.includes(payload));
@@ -174,4 +175,29 @@ test("report works without a browser, external assets or runtime scripts and inc
   assert.ok(html.includes("<details"));
   assert.ok(html.includes("No API key, external scripts, fonts or network resources are included."));
   assert.ok(html.includes("Suite completeness was not supplied."));
+});
+
+
+test("multi-provider reports retain selected answer and decision models, service, pricing and cache policy", () => {
+  const anthropic = comparison({ id: "anthropic-run", provider: "Anthropic configured provider", input: { ...defaultInput, mode: "live", query: "Check the invented operating limit with Claude.", provider: "anthropic", generationModel: providerConfigs.anthropic.defaultGenerationModel, decisionModel: providerConfigs.anthropic.defaultDecisionModel } });
+  const google = comparison({ id: "google-run", provider: "Google configured provider", input: { ...defaultInput, mode: "live", query: "Check the invented operating limit with Gemini.", provider: "google", generationModel: providerConfigs.google.defaultGenerationModel, decisionModel: providerConfigs.google.defaultDecisionModel } });
+  const html = exportHtmlReport([anthropic, google]);
+  for (const [providerId, config] of [["anthropic", providerConfigs.anthropic], ["google", providerConfigs.google]] as const) {
+    assert.ok(html.includes(`<dt>Selected provider ID</dt><dd>${providerId}</dd>`));
+    assert.ok(html.includes(`<dt>Requested answer model</dt><dd>${config.defaultGenerationModel}</dd>`));
+    assert.ok(html.includes(`<dt>Requested decision model</dt><dd>${config.defaultDecisionModel}</dd>`));
+    assert.ok(html.includes(config.decisionService));
+    assert.ok(html.includes(config.pricingSource));
+    assert.ok(html.includes(config.decisionSource));
+    assert.ok(html.includes(config.cachePolicy.replaceAll("&", "&amp;").replaceAll("'", "&#39;")));
+  }
+  assert.ok(html.includes("LLM judge · generated probability estimates"));
+  assert.ok(html.includes("Native decision API"));
+  assert.ok(html.includes("Anthropic Haiku decisions are generated-score LLM judgments and also incur output charges"));
+  assert.ok(html.includes("Gemini implicit caching cannot be disabled by this app"));
+  assert.ok(html.includes("Decision probabilities are not calibrated across providers"));
+  assert.ok(html.includes("not the native Anthropic or Gemini tokenizer"));
+  assert.ok(html.includes("This aggregate is not a provider leaderboard"));
+  assert.ok(html.includes("Provider / models"));
+  assert.ok(html.includes("2026-12-01"), "each comparison retains its recorded pricing snapshot date");
 });

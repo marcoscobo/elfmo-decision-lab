@@ -26,9 +26,9 @@ export interface Provider {
 export class ProviderError extends Error { constructor(public code: string, public status = 502, public usage?: Usage, public model?: string, public rawCandidate?: string, public usageComplete = usage !== undefined) { super(code); } }
 export function publicError(error: unknown): string {
   const status = error instanceof ProviderError ? error.status : typeof error === "object" && error !== null && "statusCode" in error ? Number(error.statusCode) : 0;
-  if (status === 401) return "OpenAI rejected the key. Check your API key.";
-  if (status === 403 || status === 404) return "This project cannot access the selected model or service. Check access to Responses and Decisions.";
-  if (status === 429) return "OpenAI applied a usage limit. Check your balance or try again later.";
+  if (status === 401) return "The AI provider rejected the key. Check your API key.";
+  if (status === 403 || status === 404) return "This project cannot access the selected model or service. Check access to the selected answer and decision services.";
+  if (status === 429) return "The AI provider applied a usage limit. Check your balance or try again later.";
   if (error instanceof Error && error.message === "DECISION_REFUSED") return "The decision model refused the check. This path stopped without approving an answer.";
   if (error instanceof Error && /abort|timeout/i.test(error.name + error.message)) return "The request timed out or was cancelled. No answer was approved by default.";
   return "The model request could not be completed. This path stopped and its usage may be incomplete.";

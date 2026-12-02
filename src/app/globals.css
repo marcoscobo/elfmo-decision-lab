@@ -33,3 +33,7 @@
 
 /* Answer audit and portable report controls. */
 .export-actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:flex-end}.suite-report{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px;margin-bottom:24px}.suite-report p{color:var(--text-muted,#697386);font-size:13px;line-height:1.6;margin:6px 0 0}.suite-report button{flex-shrink:0}.attempt-body{padding:16px;font-size:12px;line-height:1.7}.attempt-body .response-text{padding:12px 0}.verification-scores{display:flex;flex-wrap:wrap;gap:12px;padding:12px 0;text-transform:capitalize}.attempt-history .decision-trace{margin:12px 20px}.attempt-history>.trace-caption{padding:0 20px}.attempt-body .passage-drawer{margin:12px 0}.error-text{color:#b43e48}.context-bar>div{overflow:hidden}@media(max-width:700px){.suite-report{align-items:flex-start;flex-direction:column}.export-actions{justify-content:flex-start}.history-heading{gap:20px}}
+
+.provider-select{width:100%;margin-bottom:4px;padding:12px;border:1px solid #dfe1e9;border-radius:8px;background:#fff;color:#25243b;font:inherit}.model-setting select{max-width:100%}.history-table td small{overflow-wrap:anywhere}
+
+.model-row select{font:inherit;font-size:12px;color:#68608d;padding:7px 10px;border:1px solid #e4e1ee;border-radius:6px;background:#faf9fd;max-width:65%;min-width:0}
