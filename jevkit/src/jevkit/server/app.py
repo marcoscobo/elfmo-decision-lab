@@ -355,8 +355,10 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
     from ..grade import (
         GradeResult,
         GradeTable,
+        attach_judge_verdicts,
         grade_table,
         merge_tables,
+        read_judge_verdicts,
         read_table,
         write_csv,
         write_xlsx,
@@ -374,7 +376,11 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
                 "sources": str(row.get("sources", "") or ""),
                 "system": str(row.get("system", "") or ""),
                 "outcome": str(row.get("outcome", "") or ""),
-                "pipeline_cost": row.get("pipeline_cost")}
+                "pipeline_cost": row.get("pipeline_cost"),
+                "judge_verdict": str(row.get("judge_verdict", "") or ""),
+                "judge_reasons": str(row.get("judge_reasons", "") or ""),
+                "judge_note": str(row.get("judge_note", "") or ""),
+                "judge_model": str(row.get("judge_model", "") or "")}
 
     async def _read_upload(upload: UploadFile) -> bytes:
         data = await upload.read(max_grade_bytes + 1)
@@ -386,6 +392,7 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
     async def evaluate(file: UploadFile | None = File(None),
                        golden: UploadFile | None = File(None),
                        outputs: UploadFile | None = File(None),
+                       judge: UploadFile | None = File(None),
                        question_col: str | None = Form(None),
                        golden_col: str | None = Form(None),
                        generated_col: str | None = Form(None),
@@ -408,6 +415,10 @@ def create_app(settings: Settings | None = None, *, allow_local_paths: bool = Fa
         else:
             raise DocumentError("Send one spreadsheet with golden and generated answers, or a "
                                 "golden dataset and the pipeline's outputs.")
+        if judge is not None:  # another judge's verdicts (e.g. an LLM judge) on the same answers
+            data = await _read_upload(judge)
+            verdicts = read_judge_verdicts(data, judge.filename or "judge.jsonl")
+            attach_judge_verdicts(table, verdicts)
         gid = uuid4().hex[:12]
 
         def remember() -> None:

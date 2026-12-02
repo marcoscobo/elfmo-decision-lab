@@ -859,6 +859,13 @@ def cmd_grade(args: argparse.Namespace, out: Printer, err: Printer) -> int:
         table = merge_tables(golden.read_bytes(), golden.name, source.read_bytes(), source.name)
     else:
         table = read_table(source.read_bytes(), source.name, overrides)
+    if args.judge:
+        from .grade import attach_judge_verdicts, read_judge_verdicts
+
+        judge_file = Path(args.judge).expanduser()
+        if not judge_file.is_file():
+            raise DocumentError(f"{judge_file} does not exist.")
+        attach_judge_verdicts(table, read_judge_verdicts(judge_file.read_bytes(), judge_file.name))
     settings = load_settings()
     resolve_api_key(settings)
     m = table.mapping
@@ -895,6 +902,11 @@ def cmd_grade(args: argparse.Namespace, out: Printer, err: Printer) -> int:
         auroc = s.get("auroc")
         out(f"  {out.label('vs binary_label', 16)}agreement {percent(s['agreement_with_label'], 1)}"
             f" on {s['labelled']} rows" + (f"  ·  AUROC {auroc:.3f}" if auroc is not None else ""))
+    o = s.get("other_judge")
+    if o:
+        out(f"  {out.label('other judge', 16)}{o['model'] or 'judge'} flagged {o['flagged']} of "
+            f"{o['judged']}; with Jev: both accept {o['both_accept']}, both flag {o['both_flag']}, "
+            f"only Jev {o['only_jev_flags']}, only the other {o['only_other_flags']}")
     if s["skipped"]:
         out(out.dim(f"  {s['skipped']} rows had no generated or golden answer and were skipped"))
     if s["error"]:
@@ -1287,6 +1299,9 @@ def build_parser() -> argparse.ArgumentParser:
     grade.add_argument("--golden", metavar="FILE",
                        help="golden dataset (question, answer); FILE is then a pipeline's "
                             "outputs (question, answer, sources), matched by question")
+    grade.add_argument("--judge", metavar="FILE",
+                       help="another judge's verdicts on the same answers (JSON lines, e.g. an "
+                            "LLM judge run) to compare with Jev")
     grade.add_argument("--question-col", metavar="NAME", help="column with the question")
     grade.add_argument("--golden-col", metavar="NAME", help="column with the golden answer")
     grade.add_argument("--generated-col", metavar="NAME",
