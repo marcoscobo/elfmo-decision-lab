@@ -267,7 +267,11 @@ def merge_tables(golden_data: bytes, golden_name: str, outputs_data: bytes,
             if multi:
                 empty.update(system=system, outcome="", pipeline_cost=None)
             rows.append(empty)
-    match = {"golden_questions": len(golden), "outputs": len(o_rows),
+    unmatched_example = next((str(out.get(oq, "") or "") for out in o_rows
+                              if key(out, oq, oid) not in golden), "")
+    match = {"golden_example": str(next(iter(golden.values()), {}).get(gq, "") or "")[:160],
+             "output_example": unmatched_example[:160],
+             "golden_questions": len(golden), "outputs": len(o_rows),
              "matched_outputs": len(o_rows) - unmatched_outputs,
              "outputs_without_golden": unmatched_outputs,
              "golden_without_output": len(missing), "matched_on": "id" if by_id else "question",

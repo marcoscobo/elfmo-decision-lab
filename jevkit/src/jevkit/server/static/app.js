@@ -1121,6 +1121,12 @@
           evalData = { id: message.id, filename: message.filename, match: message.match, summary: null,
             rows: message.rows.map((r) => ({ ...r, verdict: "pending", p_truthful: null, p_complete: null })) };
           evalEl.results.hidden = false;
+          const m = message.match || {};
+          if (m.outputs && m.matched_outputs === 0) {
+            showError(evalEl.error, `None of the ${m.outputs} pipeline outputs match a question in the golden dataset, so nothing can be graded. Are both files for the same question set? Golden asks e.g. “${m.golden_example}”; the outputs ask e.g. “${m.output_example}”.`);
+          } else if (m.outputs && m.matched_outputs < m.outputs / 2) {
+            showError(evalEl.error, `Only ${m.matched_outputs} of ${m.outputs} pipeline outputs match a golden question; the rest are left out. An unmatched one: “${m.output_example}”.`);
+          }
           queueRender();
         } else if (message.type === "row") {
           const index = message.row - 1;
