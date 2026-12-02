@@ -1123,9 +1123,12 @@
           evalEl.results.hidden = false;
           const m = message.match || {};
           if (m.outputs && m.matched_outputs === 0) {
-            showError(evalEl.error, `None of the ${m.outputs} pipeline outputs match a question in the golden dataset, so nothing can be graded. Are both files for the same question set? Golden asks e.g. “${m.golden_example}”; the outputs ask e.g. “${m.output_example}”.`);
+            const examples = m.golden_example && m.output_example
+              ? ` The golden dataset asks e.g. “${m.golden_example}”; the outputs ask e.g. “${m.output_example}”.` : "";
+            showError(evalEl.error, `None of the ${m.outputs} pipeline outputs match a question in the golden dataset (${evalFiles.golden?.name || "slot 1"}), so nothing can be graded. Are both files for the same question set?${examples}`);
           } else if (m.outputs && m.matched_outputs < m.outputs / 2) {
-            showError(evalEl.error, `Only ${m.matched_outputs} of ${m.outputs} pipeline outputs match a golden question; the rest are left out. An unmatched one: “${m.output_example}”.`);
+            const example = m.output_example ? ` An unmatched one: “${m.output_example}”.` : "";
+            showError(evalEl.error, `Only ${m.matched_outputs} of ${m.outputs} pipeline outputs match a golden question; the rest are left out.${example}`);
           }
           queueRender();
         } else if (message.type === "row") {
